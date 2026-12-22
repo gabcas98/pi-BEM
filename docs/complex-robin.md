@@ -448,9 +448,32 @@ scratch vectors and must not be used concurrently from multiple threads.
 
 With `Solution method = FMA`, `CollocationFMMOperator` applies the
 double-layer and single-layer matrices; `BEMProblem::vmult()` calls it once
-for the real part and once for the imaginary part. The preconditioner of each
-block is the ILU (or AMG) of the real system on the near band of the operator,
-the Robin columns included. The FMA of upstream (`BEMFMA` with its `_tbb` and
+for the real part and once for the imaginary part. The preconditioner of a real
+problem is the ILU (or AMG) of the system on the near band of the operator, the
+Robin columns included. That of a complex problem is the sparse LU (KLU) of the
+complex near band on every process, with the complex Robin coefficients and the
+constraints (`NearFieldPreconditioner`), kept for all the components with the
+same ones; `Preconditioner = AMG` still takes the real band for both blocks.
+GMRES is preconditioned from the right, so that `Solver / Tolerance` is that of
+the residual of the system, and the log prints the relative one after the solve.
+
+The complex problems took the ILU of the real band as well, without the
+imaginary part of the Robin coefficients. With the conditions of a free surface
+its factors can amplify a vector by 1e9 and more, and GMRES, then preconditioned
+from the left, could stop far from the solution with no message, depending on
+the number of processes: the added mass of a hemisphere at Ka = 1, 0.57, came
+out as -0.009 on one process and 0.24 on 3, and right on 4 after 800 steps.
+The results of complex problems with `FMA` and Robin conditions obtained
+before are to be checked against `Direct`.
+
+The multipole method leaves an error of about 1e-5 in the coefficients of a
+floating body, so that a tolerance of 1e-6 of the right-hand side is enough. The
+steps hardly grow with the mesh (up to 94 for 2974 unknowns and 99 for 6550, on
+8 processes at Ka = 1); at a high wavenumber on a coarse mesh they do with the
+number of processes (up to 125 on 1 and 425 on 3 at Ka = 15), and
+`Linear solver = LU` is the better choice there.
+
+The FMA of upstream (`BEMFMA` with its `_tbb` and
 `_omp` backends, `MultipoleExpansion`, `LocalExpansion`) has been removed;
 `BEMFMA` now only holds the parameters.
 

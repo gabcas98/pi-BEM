@@ -940,6 +940,7 @@ BEMProblem<dim>::reinit()
                                                    preconditioner_band);
   is_preconditioner_complex_initialized = false;
   dense_lu.clear();
+  near_field_preconditioner.clear();
 
   dirichlet_nodes.reinit(this_cpu_set, mpi_communicator);
   neumann_nodes.reinit(this_cpu_set, mpi_communicator);
@@ -4710,7 +4711,8 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
     {
       SolverGMRES<TrilinosWrappers::MPI::Vector> solver(
         solver_control,
-        SolverGMRES<TrilinosWrappers::MPI::Vector>::AdditionalData(100));
+        // From the right: the tolerance is that of the residual itself.
+        SolverGMRES<TrilinosWrappers::MPI::Vector>::AdditionalData(100, true));
       AssertThrow(dim == 3, ExcMessage("FMA only works in 3D"));
 
       TrilinosWrappers::PreconditionBase &fma_preconditioner =
@@ -4838,16 +4840,45 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
     {
       AssertThrow(dim == 3, ExcMessage("FMA only works in 3D"));
 
-      auto &fma_preconditioner = assemble_fmm_preconditioner();
-      auto  precond = BlockPreconditioner<TrilinosWrappers::PreconditionBase>(
-        fma_preconditioner);
-
-      sol_blocked.sadd(1., 0., system_rhs_blocked);
-      solver.solve(cc, sol_blocked, system_rhs_blocked, precond);
+      // Preconditioned from the right, so that the tolerance is that of the
+      // residual of the system: from the left, a preconditioner that
+      // amplifies some vectors can stop the iteration far from the solution.
+      SolverGMRES<TrilinosWrappers::MPI::BlockVector> right_solver(
+        solver_control,
+        SolverGMRES<TrilinosWrappers::MPI::BlockVector>::AdditionalData(1000,
+                                                                        true));
+      sol_blocked = 0;
+      if (preconditioner_type == "AMG")
+        {
+          auto &fma_preconditioner = assemble_fmm_preconditioner();
+          right_solver.solve(
+            cc,
+            sol_blocked,
+            system_rhs_blocked,
+            BlockPreconditioner<TrilinosWrappers::PreconditionBase>(
+              fma_preconditioner));
+        }
+      else
+        {
+          assemble_fmm_preconditioner_complex();
+          right_solver.solve(cc,
+                             sol_blocked,
+                             system_rhs_blocked,
+                             near_field_preconditioner);
+        }
     }
 
   pcout << "Solve terminated at step " << solver_control.last_step()
         << std::endl;
+  {
+    // The residual without the preconditioner, as for the real problems.
+    TrilinosWrappers::MPI::BlockVector residual(system_rhs_blocked);
+    cc.vmult(residual, sol_blocked);
+    residual -= system_rhs_blocked;
+    pcout << "Unpreconditioned system relative residual: "
+          << residual.l2_norm() / std::max(system_rhs_blocked.l2_norm(), 1e-30)
+          << std::endl;
+  }
   if (solution_method == "FMA")
     collocation_fmm.print_statistics(pcout.get_stream());
 
@@ -5500,6 +5531,8 @@ BEMProblem<dim>::setup_collocation_fmm()
 {
   if constexpr (dim == 3)
     {
+      // The factors are those of the previous near field.
+      near_field_data.clear();
       Teuchos::TimeMonitor       LocalTimer(*AssembleTime);
       LaplaceFMM::AdditionalData data;
       data.order               = fmm_truncation_order();
@@ -5611,25 +5644,55 @@ BEMProblem<dim>::assemble_fmm_preconditioner()
 
 
 
-template <int dim>
-void
-BEMProblem<dim>::factorize_complex_system()
+namespace
 {
-  // Each owned matrix row also contains columns owned by other ranks.
-  // Import column data collectively before the rank-local assembly loops.
-  const Vector<double> column_dirichlet_nodes(dirichlet_nodes);
-  const Vector<double> column_robin_nodes(robin_nodes);
-  const Vector<double> column_robin_diagonal(robin_matrix_diagonal);
-  const Vector<double> column_robin_diagonal_imag(robin_matrix_diagonal_imag);
+  /// The entries of the complex collocation matrix, from those of the double
+  /// and of the single layer. The rows of a process have columns of the
+  /// others: the data of all columns, imported by the constructor, which is
+  /// collective.
+  struct ComplexSystemColumns
+  {
+    const Vector<double> dirichlet, robin, coefficient, coefficient_imag;
 
-  // The components of the potential share the integral matrices, and often
-  // the rest of the matrix as well. The real and the imaginary part have
-  // the same constraints but for the inhomogeneities.
+    ComplexSystemColumns(const TrilinosWrappers::MPI::Vector &dirichlet_nodes,
+                         const TrilinosWrappers::MPI::Vector &robin_nodes,
+                         const TrilinosWrappers::MPI::Vector &diagonal,
+                         const TrilinosWrappers::MPI::Vector &diagonal_imag)
+      : dirichlet(dirichlet_nodes)
+      , robin(robin_nodes)
+      , coefficient(diagonal)
+      , coefficient_imag(diagonal_imag)
+    {}
+
+    /// The unknown is the flux on a Dirichlet node, the potential on the
+    /// others, where the flux of a Robin node is -(a/b) phi.
+    std::complex<double>
+    entry(const types::global_dof_index j,
+          const std::complex<double>    double_layer,
+          const std::complex<double>    single_layer) const
+    {
+      if (dirichlet(j) == 1)
+        return -single_layer;
+      if (robin(j) == 1)
+        return double_layer +
+               single_layer *
+                 std::complex<double>(coefficient(j), coefficient_imag(j));
+      return double_layer;
+    }
+  };
+} // namespace
+
+
+
+template <int dim>
+std::vector<double>
+BEMProblem<dim>::complex_system_data() const
+{
   std::vector<double> data;
   for (const auto i : this_cpu_set)
     {
-      data.push_back(dirichlet_nodes(i));
       const bool robin = robin_nodes(i) == 1;
+      data.push_back(dirichlet_nodes(i));
       data.push_back(robin ? 1. : 0.);
       data.push_back(robin ? double(robin_matrix_diagonal(i)) : 0.);
       data.push_back(robin ? double(robin_matrix_diagonal_imag(i)) : 0.);
@@ -5641,6 +5704,74 @@ BEMProblem<dim>::factorize_complex_system()
             data.push_back(entry.second);
           }
     }
+  return data;
+}
+
+
+
+template <int dim>
+void
+BEMProblem<dim>::assemble_fmm_preconditioner_complex()
+{
+  const std::vector<double> data = complex_system_data();
+  const bool changed = Utilities::MPI::max((data != near_field_data) ? 1u : 0u,
+                                           mpi_communicator) > 0;
+  if (near_field_preconditioner.is_initialized() && !changed)
+    return;
+
+  const ComplexSystemColumns           column(dirichlet_nodes,
+                                    robin_nodes,
+                                    robin_matrix_diagonal,
+                                    robin_matrix_diagonal_imag);
+  const TrilinosWrappers::SparseMatrix &band_n = collocation_fmm.band_neumann();
+  const TrilinosWrappers::SparseMatrix &band_d =
+    collocation_fmm.band_dirichlet();
+  near_field_preconditioner.initialize(
+    this_cpu_set,
+    mpi_communicator,
+    [&](const types::global_dof_index         i,
+        std::vector<types::global_dof_index> &columns,
+        std::vector<std::complex<double>>    &values) {
+      if (constraints.is_constrained(i))
+        {
+          columns.push_back(i);
+          values.push_back(1.);
+          for (const auto &entry : *constraints.get_constraint_entries(i))
+            {
+              columns.push_back(entry.first);
+              values.push_back(-entry.second);
+            }
+          return;
+        }
+      auto d = band_d.begin(i);
+      for (auto n = band_n.begin(i); n != band_n.end(i); ++n, ++d)
+        {
+          const types::global_dof_index j = n->column();
+          Assert(d->column() == j, ExcInternalError());
+          std::complex<double> value = column.entry(j, n->value(), d->value());
+          if (i == j && dirichlet_nodes(i) != 1)
+            value += double(alpha(i));
+          columns.push_back(j);
+          values.push_back(value);
+        }
+    });
+  near_field_data = data;
+}
+
+
+
+template <int dim>
+void
+BEMProblem<dim>::factorize_complex_system()
+{
+  const ComplexSystemColumns column(dirichlet_nodes,
+                                    robin_nodes,
+                                    robin_matrix_diagonal,
+                                    robin_matrix_diagonal_imag);
+
+  // The components of the potential share the integral matrices, and often
+  // the rest of the matrix as well.
+  const std::vector<double> data = complex_system_data();
   const bool changed =
     Utilities::MPI::max((data != dense_lu_data) ? 1u : 0u, mpi_communicator) >
     0;
@@ -5710,17 +5841,7 @@ BEMProblem<dim>::factorize_complex_system()
                                        helmholtz ? values[2][k] : 0.);
           const std::complex<double>    d(values[1][k],
                                        helmholtz ? values[3][k] : 0.);
-          if (column_dirichlet_nodes(j) == 1)
-            row[j] = -d;
-          else
-            {
-              row[j] = n;
-              // The flux of a Robin node, -(a/b) phi.
-              if (column_robin_nodes(j) == 1)
-                row[j] += d * std::complex<double>(
-                                column_robin_diagonal(j),
-                                column_robin_diagonal_imag(j));
-            }
+          row[j] = column.entry(j, n, d);
         }
       if (dirichlet_nodes(i) != 1)
         row[i] += double(alpha(i));

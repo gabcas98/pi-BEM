@@ -127,6 +127,7 @@
 #include "../include/dense_complex_lu.h"
 #include "../include/galerkin_calderon_fmm_operator.h"
 #include "../include/galerkin_fmm_operator.h"
+#include "../include/near_field_preconditioner.h"
 #include "../include/projected_mapping.h"
 #include "../include/projected_quadrature.h"
 
@@ -443,6 +444,20 @@ public:
   /// coefficients and the constraints are the same. Collective.
   void
   factorize_complex_system();
+
+  /// The preconditioner of the complex collocation system through the FMM:
+  /// the near band of the system, complex Robin coefficients and constraints
+  /// included, factorized on every process. Kept as the factors of
+  /// factorize_complex_system(). Collective.
+  void
+  assemble_fmm_preconditioner_complex();
+
+  /// What the complex collocation matrix takes from the own rows besides the
+  /// integral matrices: the types of the nodes, the Robin coefficients and
+  /// the constraints, those of the real part (the imaginary part has the
+  /// same, but for the inhomogeneities).
+  std::vector<double>
+  complex_system_data() const;
 
   /// Return the configured ILU or AMG preconditioner. Set complex=true for
   /// the complex-system preconditioner. The returned object is owned by this
@@ -1179,6 +1194,11 @@ public:
   DenseComplexLU      dense_lu;
   bool                dense_lu_single_precision;
   std::vector<double> dense_lu_data;
+
+  /// The near field of the complex system through the FMM, and the data it
+  /// was built with, as dense_lu_data.
+  NearFieldPreconditioner near_field_preconditioner;
+  std::vector<double>     near_field_data;
 
   /// The band of the collocation system on the near field of the FMM, for
   /// its preconditioner.

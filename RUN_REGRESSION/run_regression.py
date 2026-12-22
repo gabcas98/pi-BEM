@@ -267,6 +267,11 @@ CASES = {
     'robin_complex_fma': ('sphere_complex_robin.prm',
                           {'Solution method': 'FMA'},
                           ['phi_nodes', 'robin_residual', 'steps']),
+    # The conditions of the free surface around a floating body, Neumann and
+    # Robin with a complex coefficient -5 - 5 i, p = 2: the preconditioner of
+    # the multipole method takes the imaginary part (33 steps, 641 without).
+    'free_surface_fma': ('sphere_free_surface.prm', {},
+                         ['robin_residual', 'steps']),
     # The screened kernel in the collocation problem with Dirichlet and Robin
     # parts, with the matrices and with the multipole method, whose near
     # field takes the rules of the matrices.

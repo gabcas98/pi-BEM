@@ -99,6 +99,10 @@
   "iterations": "25",
   "rhs_norm": "2.547026117757465e+32"
  },
+ "free_surface_fma": {
+  "robin_residual": "2.12866e-05",
+  "steps": "48"
+ },
  "helmholtz_collocation_robin": {
   "flux": "0.158263",
   "gradient": "0.0883492",
@@ -109,7 +113,7 @@
   "flux": "0.158263",
   "gradient": "0.0883492",
   "phi_nodes": "0.00693229",
-  "steps": "43"
+  "steps": "34"
  },
  "helmholtz_galerkin_robin": {
   "iterations": "41",
@@ -194,7 +198,7 @@
  "robin_complex_fma": {
   "phi_nodes": "0",
   "robin_residual": "0.018587",
-  "steps": "30"
+  "steps": "28"
  },
  "robin_galerkin_fma": {
   "iterations": "60",
@@ -203,14 +207,14 @@
   "mixed_robin_flux": "0.0754911"
  },
  "robin_real_fma": {
-  "iterations": "28",
+  "iterations": "25",
   "phi_nodes": "0",
   "robin_residual": "0.0125917"
  },
  "screened_collocation_jump_p2_fma": {
   "flux": "1.36752e-05",
-  "iterations": "32",
-  "phi_nodes": "2.85264e-07"
+  "iterations": "28",
+  "phi_nodes": "2.85265e-07"
  },
  "screened_collocation_robin": {
   "iterations": "23",
@@ -218,7 +222,7 @@
   "robin_residual": "0.16088"
  },
  "screened_collocation_robin_fma": {
-  "iterations": "22",
+  "iterations": "20",
   "phi_nodes": "0",
   "robin_residual": "0.160859"
  },
