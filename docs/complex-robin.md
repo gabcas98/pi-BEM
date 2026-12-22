@@ -403,7 +403,7 @@ communicator, with compatible vector ownership. The geometric dimension is
 | `BEMProblem::solve(...)` | Real overload takes `phi, dphi_dn, rhs, dirichlet_function, dirichlet_gradient, reset_matrix`; complex overload takes `phi, phi_imag, dphi_dn, dphi_dn_imag, rhs, rhs_imag, dirichlet_functions, dirichlet_gradients, reset_matrix`, the functions of the real and of the imaginary part (needed by the Galerkin formulation). Boundary vectors and Robin data must already be prepared. |
 | `prepare_robin_datastructs(...)` | Real overload fills diagonal/RHS; complex overload fills real and imaginary diagonal/RHS from consecutive component functions. |
 | `vmult(...)`, `compute_rhs(...)`, `solve_system(...)` | Additional overloads operate on separate real/imaginary vectors. They require previously initialized operators and current boundary data. |
-| `assemble_system()` | The direct collocation assembly of real and complex problems, with the rules of the fork (singular `QSplit` of `QDuffy`, quasi-singular rules, adaptive orders, Laplace or screened kernel); the rows of each process are integrated in parallel with `MultithreadInfo::n_threads()` threads. It replaces upstream's `assemble_system_tbb()` and `assemble_system_singlethread()`, which the complex solve used with the rules of upstream. |
+| `assemble_system()` | The direct collocation assembly of real and complex problems, with the rules of the fork (singular `QSplit` of `QDuffy`, quasi-singular rules, adaptive orders, Laplace or screened kernel); the rows of each process are integrated in parallel with `MultithreadInfo::n_threads()` threads, in 3D through `CollocationPanels` (see below). It replaces upstream's `assemble_system_tbb()` and `assemble_system_singlethread()`, which the complex solve used with the rules of upstream. |
 | `assemble_preconditioner_complex()`, `get_preconditioner(complex)` | Set up and select configured ILU/AMG storage. Selection returns a reference owned by the BEM problem. |
 | `get_vector_gradients_solution([i])`, `get_vector_surface_gradients_solution([i])` | Mutable component-aware gradient access replaces the old single gradient fields. |
 | `get_system_matrix()`, `get_system_matrix_complex()` | Collective dense diagnostic copies, size N or 2N, ordered real then imaginary. Require direct matrices, use quadratic memory per rank and omit constrained-row replacement. |
@@ -520,6 +520,35 @@ deal.II must be configured with ScaLAPACK. Real problems, `FMA`, the Galerkin
 formulation and Neumann conditions on the whole surface stop with a message.
 `Linear solver = MUMPS` is for the real problems: a complex one prints a line
 and is solved with GMRES.
+
+### Assembly of the collocation matrices
+
+In 3D the collocation rows, of the dense matrices and of the near field of the
+multipole method, are integrated by `CollocationPanels`: the polynomial map of
+every cell and the tensor Lagrange basis of the element, evaluated in groups
+of points by loops that vectorize, in place of a new `FEValues` for every pair
+of a support point and a cell and at every order of the adaptive quadrature.
+The rules, the orders and their stopping criteria are the same, and so are the
+matrices up to rounding. The regular rules are evaluated once per cell, 64
+cells at a time, and the threads work on a row each; the memory does not grow.
+The hemispheres above with 8 processes:
+
+| unknowns | element | cells near a point | `FEValues` | `CollocationPanels` |
+| -------- | ------- | ------------------ | ---------- | ------------------- |
+| 2974     | Q2      | quasi-singular     | 10.5 s     | 0.27 s              |
+| 6550     | Q3      | regular            | 31.5 s     | 0.32 s              |
+| 9790     | Q3      | regular            | 164.7 s    | 1.5 s               |
+
+`CollocationPanels` compares its map with that of the library on every cell.
+Where the map is not a polynomial (the exact geometry without its
+interpolation), and in 2D, the assembly goes through `FEValues` as before; in
+3D a line of the log says so.
+
+`FEPointEvaluation`, on the same singular rules, gives the same integrals and
+takes from 2.5 to 6 times as long with `MappingQ`; with the `MappingFEField`
+of the mapping type `FE` it goes through `FEValues` and takes 60 to 100 times
+as long. `MatrixFree` and `FEEvaluation` need a mesh of the dimension of the
+space, and do not apply to a surface.
 
 ## Geometry and error-integration helpers
 

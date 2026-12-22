@@ -122,6 +122,7 @@
 #include "../include/bem_fma.h"
 #include "../include/cad_projectors.h"
 #include "../include/collocation_fmm_operator.h"
+#include "../include/collocation_panels.h"
 #include "../include/computational_domain.h"
 #include "../include/constrained_matrix.h"
 #include "../include/dense_complex_lu.h"
@@ -203,6 +204,16 @@ public:
     const double          normalized_distance =
       std::numeric_limits<double>::infinity()) const;
 
+  /// The same in 3D from the position of the reference points of the cell.
+  Quadrature<2>
+  get_quasi_singular_quadrature(
+    const std::function<Point<3>(const Point<2> &)> &position,
+    const Point<3>                                  &singularity,
+    const Point<2>                                  &ref_projection,
+    const unsigned int                               exponent,
+    const unsigned int                               quadrature_order,
+    const double                                     normalized_distance) const;
+
   /// The rule of a collocation row on a cell.
   enum class CollocationRule
   {
@@ -261,6 +272,33 @@ public:
     Vector<double>                             &dirichlet_row,
     CollocationRuleStatistics                  &statistics,
     double *laplace_neumann_sum = nullptr) const;
+
+  /// The same through collocation_panels, which must be available, in 3D:
+  /// the same rules and the same rows up to rounding. The regular rows are
+  /// left zero.
+  CollocationRule
+  integrate_panel_rows(
+    const unsigned int                          cell_index,
+    const std::vector<types::global_dof_index> &local_dof_indices,
+    const types::global_dof_index               i,
+    const Point<3>                             &support_point,
+    Vector<double>                             &neumann_row,
+    Vector<double>                             &dirichlet_row,
+    CollocationRuleStatistics                  &statistics,
+    double                                     *laplace_neumann_sum) const;
+
+  /// Set up collocation_panels on the current mesh, if its mapping is a
+  /// polynomial on every cell; returns whether it is available.
+  bool
+  setup_collocation_panels();
+
+  /// The matrices of assemble_system() through collocation_panels.
+  void
+  assemble_collocation_panels(
+    const std::vector<types::global_dof_index> &rows,
+    const std::vector<Point<dim>>              &support_points,
+    std::vector<double>                        &laplace_row_sums,
+    CollocationRuleStatistics                  &statistics);
 
   /// This function compute a very specific case, a double node that has a
   /// dirichlet-dirichlet condition. In this case there is a constraint for
@@ -1186,6 +1224,9 @@ public:
   /// The collocation matrices through the FMM; set up only for the
   /// collocation with Solution method = FMA, in 3D.
   CollocationFMMOperator collocation_fmm;
+
+  /// The cells of the collocation assembly, dense and near the FMM.
+  CollocationPanels collocation_panels;
 
   /// Linear solver = LU of the complex collocation problems: the factors,
   /// whether they are in single precision, and what the matrix takes from

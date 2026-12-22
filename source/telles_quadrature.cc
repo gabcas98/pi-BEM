@@ -5,6 +5,7 @@
 #include <deal.II/fe/mapping_q1.h>
 
 #include <cmath>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -87,6 +88,17 @@ compute_telles_coeffs(double  eta_bar,
 }
 
 
+// The one-dimensional Gauss rules, computed once by every thread: the
+// adaptive quadrature asks for the same few orders for every pair of a cell
+// and a point.
+static const QGauss<1> &
+gauss_rule(const unsigned int order)
+{
+  static thread_local std::map<unsigned int, QGauss<1>> rules;
+  return rules.try_emplace(order, order).first->second;
+}
+
+
 // main
 Quadrature<2>
 telles_quadrature(const typename DoFHandler<2, 3>::active_cell_iterator &cell,
@@ -96,7 +108,25 @@ telles_quadrature(const typename DoFHandler<2, 3>::active_cell_iterator &cell,
                   const unsigned int   quadrature_order,
                   const int            alpha)
 {
-  Point<3> closest_real = mapping.transform_unit_to_real_cell(cell, ref_qsing);
+  return telles_quadrature(
+    [&](const Point<2> &reference) {
+      return mapping.transform_unit_to_real_cell(cell, reference);
+    },
+    singularity,
+    ref_qsing,
+    quadrature_order,
+    alpha);
+}
+
+
+Quadrature<2>
+telles_quadrature(const std::function<Point<3>(const Point<2> &)> &position,
+                  const Point<3>                                  &singularity,
+                  const Point<2>                                  &ref_qsing,
+                  const unsigned int quadrature_order,
+                  const int          alpha)
+{
+  Point<3> closest_real = position(ref_qsing);
   double   R_min        = (singularity - closest_real).norm();
 
   // convert ref_closest to [-1,1]
@@ -106,15 +136,11 @@ telles_quadrature(const typename DoFHandler<2, 3>::active_cell_iterator &cell,
   // compute physical length l in each direction
   Point<2> p1_m(0.0, ref_qsing[1]);
   Point<2> p1_p(1.0, ref_qsing[1]);
-  double   l1 = (mapping.transform_unit_to_real_cell(cell, p1_p) -
-               mapping.transform_unit_to_real_cell(cell, p1_m))
-                .norm();
+  double   l1 = (position(p1_p) - position(p1_m)).norm();
 
   Point<2> p2_m(ref_qsing[0], 0.0);
   Point<2> p2_p(ref_qsing[0], 1.0);
-  double   l2 = (mapping.transform_unit_to_real_cell(cell, p2_p) -
-               mapping.transform_unit_to_real_cell(cell, p2_m))
-                .norm();
+  double   l2 = (position(p2_p) - position(p2_m)).norm();
 
   // normalized distances D
   double D1 = 2.0 * R_min / l1;
@@ -130,8 +156,8 @@ telles_quadrature(const typename DoFHandler<2, 3>::active_cell_iterator &cell,
   compute_telles_coeffs(eta2_bar, r_bar2, a2, b2, c2, d2);
 
   // apply transformation to Gauss points
-  QGauss<1>          gauss_1d(quadrature_order);
-  const unsigned int n = gauss_1d.size();
+  const QGauss<1>   &gauss_1d = gauss_rule(quadrature_order);
+  const unsigned int n        = gauss_1d.size();
 
   std::vector<Point<2>> points;
   std::vector<double>   weights;

@@ -71,6 +71,7 @@ OPTION(BEM_ENABLE_TESTING
 OPTION(BEM_NATIVE_FMM
 "Compile the FMM kernels for the processor of the build machine." ON)
 SET(_fmm_kernel_files
+  ${CMAKE_CURRENT_SOURCE_DIR}/source/collocation_panels.cc
   ${CMAKE_CURRENT_SOURCE_DIR}/source/laplace_fmm.cc
   ${CMAKE_CURRENT_SOURCE_DIR}/source/galerkin_panel_pair_integrator.cc
   ${CMAKE_CURRENT_SOURCE_DIR}/source/surface_potential_evaluator.cc

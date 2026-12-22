@@ -1003,6 +1003,27 @@ BEMProblem<3>::get_quasi_singular_quadrature(
       quadrature_order_override :
       (exponent == 2 ? quasi_singular_neumann_quadrature_order :
                        quasi_singular_dirichlet_quadrature_order);
+  return get_quasi_singular_quadrature(
+    [&](const Point<2> &reference) {
+      return mapping.transform_unit_to_real_cell(cell, reference);
+    },
+    singularity,
+    ref_projection,
+    exponent,
+    quadrature_order,
+    normalized_distance);
+}
+
+template <int dim>
+Quadrature<2>
+BEMProblem<dim>::get_quasi_singular_quadrature(
+  const std::function<Point<3>(const Point<2> &)> &position,
+  const Point<3>                                  &singularity,
+  const Point<2>                                  &ref_projection,
+  const unsigned int                               exponent,
+  const unsigned int                               quadrature_order,
+  const double                                     normalized_distance) const
+{
   if (near_singular_subdivision &&
       normalized_distance < near_singular_subdivision_ratio)
     {
@@ -1017,7 +1038,7 @@ BEMProblem<3>::get_quasi_singular_quadrature(
                                               levels);
     }
   return telles_quadrature(
-    cell, mapping, singularity, ref_projection, quadrature_order, exponent);
+    position, singularity, ref_projection, quadrature_order, exponent);
 }
 
 template <>
@@ -2152,6 +2173,15 @@ BEMProblem<dim>::assemble_system()
                                                      support_points);
 
 
+  // In 3D, on cells with a polynomial map, the rows go through
+  // collocation_panels; otherwise through FEValues, below.
+  const bool panels = setup_collocation_panels();
+  if (panels)
+    assemble_collocation_panels(rows,
+                                support_points,
+                                laplace_row_sums,
+                                statistics);
+
   // After doing so, we can start the
   // integration loop over all cells,
   // where we first initialize the
@@ -2165,6 +2195,8 @@ BEMProblem<dim>::assemble_system()
 
   for (const auto &cell : dh.active_cell_iterators())
     {
+      if (panels)
+        break;
       fe_v.reinit(cell);
       cell->get_dof_indices(local_dof_indices);
 
@@ -2375,6 +2407,381 @@ BEMProblem<dim>::assemble_system()
 }
 
 template <int dim>
+bool
+BEMProblem<dim>::setup_collocation_panels()
+{
+  if constexpr (dim == 3)
+    {
+      // The degree of the map of a cell; the projection onto the exact
+      // geometry is not a polynomial, its interpolation is.
+      unsigned int degree = 0;
+      if (mapping_type == "FE")
+        degree = gradient_fe->degree;
+      else if (!exact_geometry)
+        degree = mapping_degree;
+      else if (interpolate_exact_geometry)
+        degree = geometry_degree_in_use;
+      const auto kernel = kernel_type == "screened" ?
+                            CollocationPanels::Kernel::screened :
+                          kernel_type == "helmholtz" ?
+                            CollocationPanels::Kernel::helmholtz :
+                            CollocationPanels::Kernel::laplace;
+      AssertThrow(kernel != CollocationPanels::Kernel::laplace ||
+                    kernel_type == "laplace",
+                  ExcMessage("Unknown kernel type: " + kernel_type));
+      if (collocation_panels.reinit(dh,
+                                    *mapping,
+                                    degree,
+                                    kernel,
+                                    kernel_type == "screened" ?
+                                      screened_kappa :
+                                      helmholtz_wavenumber))
+        return true;
+      pcout << "Collocation: the rows through FEValues, as the map of the "
+               "cells or the element is not a tensor polynomial"
+            << std::endl;
+    }
+  return false;
+}
+
+
+
+template <int dim>
+void
+BEMProblem<dim>::assemble_collocation_panels(
+  const std::vector<types::global_dof_index> &rows,
+  const std::vector<Point<dim>>              &support_points,
+  std::vector<double>                        &laplace_row_sums,
+  CollocationRuleStatistics                  &statistics)
+{
+  if constexpr (dim == 3)
+    {
+      const bool         helmholtz    = kernel_type == "helmholtz";
+      const bool         laplace_sums = !laplace_row_sums.empty();
+      const unsigned int n_shapes     = fe->dofs_per_cell;
+
+      // The rows of the matrices hold all columns in the same order: the
+      // threads write into them, a row each.
+      std::vector<TrilinosWrappers::SparseMatrix *> matrices = {
+        &neumann_matrix, &dirichlet_matrix};
+      if (helmholtz)
+        {
+          matrices.push_back(&neumann_matrix_imag);
+          matrices.push_back(&dirichlet_matrix_imag);
+        }
+      std::vector<std::array<double *, 4>> entries(rows.size());
+      for (unsigned int m = 0; m < matrices.size(); ++m)
+        {
+          const Epetra_CrsMatrix &matrix = matrices[m]->trilinos_matrix();
+          for (std::size_t r = 0; r < rows.size(); ++r)
+            {
+              int       n_entries = 0;
+              int      *indices   = nullptr;
+              const int ierr      = matrix.ExtractMyRowView(
+                matrix.LRID(static_cast<long long int>(rows[r])),
+                n_entries,
+                entries[r][m],
+                indices);
+              AssertThrow(ierr == 0 &&
+                            static_cast<types::global_dof_index>(n_entries) ==
+                              dh.n_dofs() &&
+                            std::is_sorted(indices, indices + n_entries),
+                          ExcInternalError());
+            }
+        }
+
+      // A group of cells at a time, their regular rules evaluated once for
+      // all rows. A bit of near[i] tells that a cell of the group holds the
+      // node i or a double node of it.
+      constexpr unsigned int                                    group = 64;
+      std::vector<typename DoFHandler<2, 3>::active_cell_iterator> cells;
+      for (const auto &cell : dh.active_cell_iterators())
+        cells.push_back(cell);
+      std::vector<CollocationPanels::Rule>              rules(group);
+      std::vector<std::vector<types::global_dof_index>> cell_dofs(
+        group, std::vector<types::global_dof_index>(n_shapes));
+      std::vector<std::vector<int>> positions(group,
+                                              std::vector<int>(n_shapes));
+      std::vector<std::uint64_t>    near(dh.n_dofs(), 0);
+      const auto &column_map = neumann_matrix.trilinos_matrix().ColMap();
+      for (std::size_t begin = 0; begin < cells.size(); begin += group)
+        {
+          const unsigned int n_cells =
+            std::min<std::size_t>(group, cells.size() - begin);
+          for (unsigned int c = 0; c < n_cells; ++c)
+            {
+              const auto &cell = cells[begin + c];
+              AssertDimension(cell->active_cell_index(), begin + c);
+              cell->get_dof_indices(cell_dofs[c]);
+              collocation_panels.evaluate(begin + c,
+                                          quadrature->get_points(),
+                                          quadrature->get_weights(),
+                                          rules[c]);
+              for (unsigned int j = 0; j < n_shapes; ++j)
+                {
+                  positions[c][j] = column_map.LID(
+                    static_cast<long long int>(cell_dofs[c][j]));
+                  for (const auto i : double_nodes_set[cell_dofs[c][j]])
+                    near[i] |= std::uint64_t(1) << c;
+                }
+            }
+
+          const auto integrate = [&](const std::size_t first,
+                                     const std::size_t last) {
+            Vector<double> neumann_row(n_shapes), dirichlet_row(n_shapes);
+            for (std::size_t r = first; r < last; ++r)
+              {
+                const types::global_dof_index i = rows[r];
+                const Point<3>               &x = support_points[i];
+                for (unsigned int c = 0; c < n_cells; ++c)
+                  {
+                    const unsigned int cell    = begin + c;
+                    double             laplace = 0;
+                    const double       reach =
+                      (quasi_singular_distance_ratio + 1.0) *
+                      collocation_panels.diameter(cell);
+                    CollocationRule rule = CollocationRule::regular;
+                    neumann_row          = 0;
+                    dirichlet_row        = 0;
+                    if ((near[i] >> c & 1) != 0 ||
+                        x.distance_square(collocation_panels.center(cell)) <=
+                          reach * reach)
+                      rule = integrate_panel_rows(cell,
+                                                  cell_dofs[c],
+                                                  i,
+                                                  x,
+                                                  neumann_row,
+                                                  dirichlet_row,
+                                                  statistics,
+                                                  laplace_sums ? &laplace :
+                                                                 nullptr);
+                    if (rule == CollocationRule::regular)
+                      collocation_panels.add_rows(rules[c],
+                                                  x,
+                                                  neumann_row.data(),
+                                                  dirichlet_row.data(),
+                                                  laplace_sums ? &laplace :
+                                                                 nullptr);
+                    if (laplace_sums)
+                      laplace_row_sums[r] += laplace;
+                    for (unsigned int j = 0; j < n_shapes; ++j)
+                      {
+                        entries[r][0][positions[c][j]] += neumann_row[j];
+                        entries[r][1][positions[c][j]] += dirichlet_row[j];
+                      }
+                    if (helmholtz)
+                      {
+                        neumann_row   = 0;
+                        dirichlet_row = 0;
+                        collocation_panels.add_imaginary_rows(
+                          rules[c],
+                          x,
+                          neumann_row.data(),
+                          dirichlet_row.data());
+                        for (unsigned int j = 0; j < n_shapes; ++j)
+                          {
+                            entries[r][2][positions[c][j]] += neumann_row[j];
+                            entries[r][3][positions[c][j]] += dirichlet_row[j];
+                          }
+                      }
+                  }
+              }
+          };
+          parallel::apply_to_subranges(std::size_t(0),
+                                       rows.size(),
+                                       integrate,
+                                       16);
+          for (unsigned int c = 0; c < n_cells; ++c)
+            for (const auto j : cell_dofs[c])
+              for (const auto i : double_nodes_set[j])
+                near[i] = 0;
+        }
+    }
+  else
+    {
+      (void)rows;
+      (void)support_points;
+      (void)laplace_row_sums;
+      (void)statistics;
+      AssertThrow(false, ExcNotImplemented());
+    }
+}
+
+
+
+template <int dim>
+typename BEMProblem<dim>::CollocationRule
+BEMProblem<dim>::integrate_panel_rows(
+  const unsigned int                          cell,
+  const std::vector<types::global_dof_index> &local_dof_indices,
+  const types::global_dof_index               i,
+  const Point<3>                             &support_point,
+  Vector<double>                             &neumann_row,
+  Vector<double>                             &dirichlet_row,
+  CollocationRuleStatistics                  &statistics,
+  double                                     *laplace_neumann_sum) const
+{
+  neumann_row   = 0;
+  dirichlet_row = 0;
+  // The Laplace kernel has it in its own rows, summed at the end.
+  const bool laplace_sum =
+    laplace_neumann_sum != nullptr && kernel_type != "laplace";
+  if (laplace_neumann_sum != nullptr)
+    *laplace_neumann_sum = 0;
+  const unsigned int n_shapes = fe->dofs_per_cell;
+
+  unsigned int singular_index = numbers::invalid_unsigned_int;
+  for (unsigned int j = 0; j < n_shapes; ++j)
+    if (double_nodes_set[i].count(local_dof_indices[j]) > 0)
+      {
+        singular_index = j;
+        break;
+      }
+
+  // The rows with the rules of increasing order until they agree, those
+  // asked for by integrate(order, neumann, dirichlet, laplace); a row that
+  // integrate leaves zero has converged.
+  const auto adapt = [&](const unsigned int         initial_order,
+                         std::atomic<unsigned int> &unconverged_neumann,
+                         std::atomic<unsigned int> &unconverged_dirichlet,
+                         const auto                &integrate) {
+    Vector<double> neumann(n_shapes), dirichlet(n_shapes),
+      refined_neumann(n_shapes), refined_dirichlet(n_shapes);
+    double laplace = 0, refined_laplace = 0;
+    integrate(initial_order, neumann, dirichlet, laplace);
+    unsigned int               order               = initial_order;
+    bool                       neumann_converged   = !adaptive_quadrature;
+    bool                       dirichlet_converged = !adaptive_quadrature;
+    QuadratureConvergenceState neumann_state, dirichlet_state;
+    while (adaptive_quadrature && order < adaptive_quadrature_max_order)
+      {
+        order             = next_adaptive_order(order,
+                                    adaptive_quadrature_max_order,
+                                    adaptive_quadrature_order_growth);
+        refined_neumann   = 0;
+        refined_dirichlet = 0;
+        refined_laplace   = 0;
+        integrate(order, refined_neumann, refined_dirichlet, refined_laplace);
+        neumann_converged =
+          quadrature_vectors_converged(neumann,
+                                       refined_neumann,
+                                       adaptive_quadrature_relative_tolerance,
+                                       adaptive_quadrature_absolute_tolerance,
+                                       neumann_state);
+        dirichlet_converged =
+          quadrature_vectors_converged(dirichlet,
+                                       refined_dirichlet,
+                                       adaptive_quadrature_relative_tolerance,
+                                       adaptive_quadrature_absolute_tolerance,
+                                       dirichlet_state);
+        neumann.swap(refined_neumann);
+        dirichlet.swap(refined_dirichlet);
+        laplace = refined_laplace;
+        if (neumann_converged && dirichlet_converged)
+          break;
+      }
+    statistics.raise_largest_order(order);
+    if (!neumann_converged)
+      ++unconverged_neumann;
+    if (!dirichlet_converged)
+      ++unconverged_dirichlet;
+    neumann_row += neumann;
+    dirichlet_row += dirichlet;
+    if (laplace_sum)
+      *laplace_neumann_sum += laplace;
+  };
+
+  CollocationRule rule = CollocationRule::regular;
+  if (singular_index != numbers::invalid_unsigned_int)
+    {
+      rule = CollocationRule::singular;
+      adapt(singular_quadrature_order,
+            statistics.adaptive_unconverged_singular_neumann,
+            statistics.adaptive_unconverged_singular_dirichlet,
+            [&](const unsigned int order,
+                Vector<double>    &neumann,
+                Vector<double>    &dirichlet,
+                double            &laplace) {
+              collocation_panels.integrate(
+                cell,
+                collocation_panels.singular_rule(singular_index, order),
+                support_point,
+                neumann.data(),
+                dirichlet.data(),
+                laplace_sum ? &laplace : nullptr);
+            });
+      ++statistics.adaptive_singular_interactions;
+    }
+  else
+    {
+      const double h = collocation_panels.diameter(cell);
+      if (support_point.distance(collocation_panels.center(cell)) >
+          (quasi_singular_distance_ratio + 1.0) * h)
+        return rule;
+      const auto [projection, distance] =
+        collocation_panels.closest_point(cell, support_point);
+      const double distance_ratio = distance / h;
+      if (distance_ratio >= quasi_singular_distance_ratio)
+        return rule;
+
+      rule                = CollocationRule::quasi_singular;
+      const auto position = [&](const Point<2> &reference) {
+        return collocation_panels.position(cell, reference);
+      };
+      // The double and the single layer have a rule each, by the exponent
+      // of their kernels.
+      adapt(quasi_singular_neumann_quadrature_order,
+            statistics.adaptive_unconverged_quasi_neumann,
+            statistics.adaptive_unconverged_quasi_dirichlet,
+            [&](const unsigned int order,
+                Vector<double>    &neumann,
+                Vector<double> &,
+                double &laplace) {
+              collocation_panels.integrate(
+                cell,
+                get_quasi_singular_quadrature(position,
+                                              support_point,
+                                              projection,
+                                              2,
+                                              order,
+                                              distance_ratio),
+                support_point,
+                neumann.data(),
+                nullptr,
+                laplace_sum ? &laplace : nullptr);
+            });
+      ++statistics.adaptive_quasi_neumann_interactions;
+      adapt(quasi_singular_dirichlet_quadrature_order,
+            statistics.adaptive_unconverged_quasi_neumann,
+            statistics.adaptive_unconverged_quasi_dirichlet,
+            [&](const unsigned int order,
+                Vector<double> &,
+                Vector<double> &dirichlet,
+                double &) {
+              collocation_panels.integrate(
+                cell,
+                get_quasi_singular_quadrature(position,
+                                              support_point,
+                                              projection,
+                                              1,
+                                              order,
+                                              distance_ratio),
+                support_point,
+                nullptr,
+                dirichlet.data(),
+                nullptr);
+            });
+      ++statistics.adaptive_quasi_dirichlet_interactions;
+    }
+  if (laplace_neumann_sum != nullptr && !laplace_sum)
+    for (const double entry : neumann_row)
+      *laplace_neumann_sum += entry;
+  return rule;
+}
+
+
+
+template <int dim>
 typename BEMProblem<dim>::CollocationRule
 BEMProblem<dim>::integrate_collocation_rows(
   const typename DoFHandler<dim - 1, dim>::active_cell_iterator &cell,
@@ -2387,6 +2794,17 @@ BEMProblem<dim>::integrate_collocation_rows(
   CollocationRuleStatistics                  &statistics,
   double                                     *laplace_neumann_sum) const
 {
+  if constexpr (dim == 3)
+    if (regular_values == nullptr && collocation_panels.is_available())
+      return integrate_panel_rows(cell->active_cell_index(),
+                                  local_dof_indices,
+                                  i,
+                                  support_points[i],
+                                  local_neumann_matrix_row_i,
+                                  local_dirichlet_matrix_row_i,
+                                  statistics,
+                                  laplace_neumann_sum);
+
   Point<dim> D;
   double     s;
   local_neumann_matrix_row_i   = 0;
@@ -5550,6 +5968,7 @@ BEMProblem<dim>::setup_collocation_fmm()
       // The rows of the dense assembly on the near cells; the regular ones
       // are those of the point sums.
       CollocationRuleStatistics statistics;
+      setup_collocation_panels();
       collocation_fmm.reinit(
         dh,
         *mapping,

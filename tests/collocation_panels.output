@@ -1,0 +1,10 @@
+
+DEAL::degree 1 kernel 0: rows OK
+DEAL::degree 1 kernel 1: rows OK
+DEAL::degree 1 kernel 2: rows OK
+DEAL::degree 2 kernel 0: rows OK
+DEAL::degree 2 kernel 1: rows OK
+DEAL::degree 2 kernel 2: rows OK
+DEAL::degree 4 kernel 0: rows OK
+DEAL::degree 4 kernel 1: rows OK
+DEAL::degree 4 kernel 2: rows OK
