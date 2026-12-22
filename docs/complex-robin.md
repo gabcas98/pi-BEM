@@ -40,7 +40,8 @@ The default container user can run MPI. If running as root, also pass
 The samples cover real/complex potentials, DN (Dirichlet/Neumann), DR
 (Dirichlet/Robin), NR (Neumann/Robin), and `direct`/`fma` methods.
 `Direct` assembles integral matrices and uses an iterative solver; it does not
-mean a dense direct factorization. FMA is supported in 3D only.
+mean a dense direct factorization, which is `Linear solver = LU` (see below).
+FMA is supported in 3D only.
 
 The results of this fork on the samples differ from those of upstream pi-BEM
 in two ways. Real problems with `Direct` assemble the cells near a
@@ -452,6 +453,50 @@ block is the ILU (or AMG) of the real system on the near band of the operator,
 the Robin columns included. The FMA of upstream (`BEMFMA` with its `_tbb` and
 `_omp` backends, `MultipoleExpansion`, `LocalExpansion`) has been removed;
 `BEMFMA` now only holds the parameters.
+
+### Dense LU factorization of the complex system
+
+```text
+subsection BEMProblem<3>
+  set Solution method    = Direct
+  set Linear solver      = LU
+  set Dense LU precision = single   # or double
+end
+```
+
+The preconditioner of the blocks is a real band and leaves out the imaginary
+part of the Robin coefficients: on the radiation problems of a floating body,
+with its complex Robin conditions, GMRES takes hundreds of steps for every
+component. `LU` factorizes the whole complex collocation matrix, Robin
+coefficients, constraints and Helmholtz kernel included, with ScaLAPACK
+(`DenseComplexLU`), and flexible GMRES with the factors as its preconditioner
+takes one to three steps, on the residual in double precision: `Solver /
+Tolerance` is then that of the residual itself. The default single precision
+gives the same solution in half the memory and time; `double` is for
+matrices so ill conditioned that the steps grow.
+
+The factors serve all the components with the same types of nodes, Robin
+coefficients and constraints; otherwise the matrix is factorized again, from
+the integral matrices of the first component. A hemisphere on the free
+surface, wavenumber times radius Ka, seven complex components, 4 processes
+with one thread each for the BLAS (time of the solver, assembly excluded):
+
+| Ka | unknowns | GMRES steps | GMRES  | LU steps | LU, single |
+| -- | -------- | ----------- | ------ | -------- | ---------- |
+| 1  | 2974     | 219-317     | 21.6 s | 1-2      | 0.8 s      |
+| 15 | 2686     | 746-890     | 59.5 s | 1-2      | 0.7 s      |
+
+The factors take 8 n^2 bytes in single precision and 16 n^2 in double, over all
+processes, besides the integral matrices: 0.8 GB and 1.6 GB for 10^4 unknowns,
+9.8 GB and 19.6 GB for 35000. The time grows with n^3. A process grid close to
+a square is the fastest; with a prime number of processes some may stay idle.
+Set `OPENBLAS_NUM_THREADS=1`, or the variable of the BLAS in use, when there
+is a process on every core.
+
+deal.II must be configured with ScaLAPACK. Real problems, `FMA`, the Galerkin
+formulation and Neumann conditions on the whole surface stop with a message.
+`Linear solver = MUMPS` is for the real problems: a complex one prints a line
+and is solved with GMRES.
 
 ## Geometry and error-integration helpers
 

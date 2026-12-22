@@ -3,6 +3,7 @@
 #include "../include/bem_problem.h"
 
 #include <deal.II/base/parallel.h>
+#include <deal.II/base/timer.h>
 
 #include <deal.II/lac/arpack_solver.h>
 
@@ -535,6 +536,7 @@ BEMProblem<3>::BEMProblem(ComputationalDomain<3> &comp_dom,
   , vector_gradients_solutions(n_components)
   , vector_surface_gradients_solutions(n_components)
   , collocation_fmm(comm)
+  , dense_lu(comm)
 {
   // Only output on first processor.
   pcout.set_condition(this_mpi_process == 0);
@@ -557,6 +559,7 @@ BEMProblem<2>::BEMProblem(ComputationalDomain<2> &comp_dom,
   , vector_gradients_solutions(n_components)
   , vector_surface_gradients_solutions(n_components)
   , collocation_fmm(comm)
+  , dense_lu(comm)
 {
   // Only output on first processor.
   pcout.set_condition(this_mpi_process == 0);
@@ -936,6 +939,7 @@ BEMProblem<dim>::reinit()
                                                  (types::global_dof_index)
                                                    preconditioner_band);
   is_preconditioner_complex_initialized = false;
+  dense_lu.clear();
 
   dirichlet_nodes.reinit(this_cpu_set, mpi_communicator);
   neumann_nodes.reinit(this_cpu_set, mpi_communicator);
@@ -1190,7 +1194,11 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
 
   prm.declare_entry("Linear solver",
                     "GMRES",
-                    Patterns::Selection("GMRES|MUMPS|CG"));
+                    Patterns::Selection("GMRES|MUMPS|CG|LU"));
+
+  prm.declare_entry("Dense LU precision",
+                    "single",
+                    Patterns::Selection("single|double"));
 
   prm.declare_entry("MUMPS ordering",
                     "QAMD",
@@ -1608,6 +1616,8 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
 
   linear_solver = prm.get("Linear solver");
 
+  dense_lu_single_precision = prm.get("Dense LU precision") == "single";
+
   mumps_ordering = prm.get("MUMPS ordering");
 
   boundary_integral_formulation = prm.get("Boundary integral formulation");
@@ -1766,6 +1776,17 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
                   ExcMessage("The collocation operator is not symmetric; the "
                              "conjugate gradient path requires Boundary "
                              "integral formulation = galerkin."));
+    }
+  if (linear_solver == "LU")
+    {
+      AssertThrow(DenseComplexLU::is_available(),
+                  ExcMessage("Linear solver = LU needs a deal.II configured "
+                             "with ScaLAPACK."));
+      AssertThrow(boundary_integral_formulation == "collocation" &&
+                    solution_method == "Direct",
+                  ExcMessage("Linear solver = LU factorizes the matrices of "
+                             "Boundary integral formulation = collocation, "
+                             "Solution method = Direct."));
     }
 
   mapping_type                   = prm.get("Mapping Type");
@@ -2041,6 +2062,8 @@ template <int dim>
 void
 BEMProblem<dim>::assemble_system()
 {
+  // The factors are those of the previous matrices.
+  dense_lu_data.clear();
   Teuchos::TimeMonitor LocalTimer(*AssembleTime);
   if (boundary_integral_formulation == "galerkin")
     {
@@ -4783,7 +4806,26 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
   cc.distribute_rhs(system_rhs_blocked);
   system_rhs_blocked.compress(VectorOperation::insert);
 
-  if (solution_method == "Direct")
+  if (linear_solver == "MUMPS")
+    pcout << "Linear solver = MUMPS is for the real problems: this complex "
+             "one is solved with GMRES (Linear solver = LU factorizes it)"
+          << std::endl;
+
+  if (linear_solver == "LU")
+    {
+      // The factors as the preconditioner of the operator in double
+      // precision. The flexible GMRES takes the residual of the system
+      // itself; that of SolverGMRES is multiplied by the factors, and the
+      // rounding of this product in single precision, 1e-6 of the solution,
+      // would go unnoticed.
+      factorize_complex_system();
+
+      SolverFGMRES<TrilinosWrappers::MPI::BlockVector> flexible_solver(
+        solver_control);
+      sol_blocked = 0;
+      flexible_solver.solve(cc, sol_blocked, system_rhs_blocked, dense_lu);
+    }
+  else if (solution_method == "Direct")
     {
       assemble_preconditioner();
       auto precond = BlockPreconditioner<TrilinosWrappers::PreconditionBase>(
@@ -4869,6 +4911,9 @@ BEMProblem<dim>::solve(TrilinosWrappers::MPI::Vector       &phi,
               ExcMessage("Kernel type = helmholtz is complex: list the real "
                          "component of the problem in Driver<3>/Complex "
                          "components."));
+  AssertThrow(linear_solver != "LU",
+              ExcMessage("Linear solver = LU is for the complex problems; "
+                         "for a real one set it to MUMPS or GMRES."));
   if (boundary_integral_formulation == "galerkin")
     {
       AssertThrow(dirichlet_function != nullptr,
@@ -5045,6 +5090,11 @@ BEMProblem<dim>::solve(
                            {dirichlet_gradients[0], dirichlet_gradients[1]});
       return;
     }
+
+  AssertThrow(linear_solver != "LU" || can_determine_phi,
+              ExcMessage("Linear solver = LU: with Neumann conditions on the "
+                         "whole surface the potential is defined up to a "
+                         "constant and the matrix is singular; use GMRES."));
 
   if (reset_matrix)
     {
@@ -5557,6 +5607,130 @@ BEMProblem<dim>::assemble_fmm_preconditioner()
     }
   preconditioner.initialize(fmm_band_system);
   return preconditioner;
+}
+
+
+
+template <int dim>
+void
+BEMProblem<dim>::factorize_complex_system()
+{
+  // Each owned matrix row also contains columns owned by other ranks.
+  // Import column data collectively before the rank-local assembly loops.
+  const Vector<double> column_dirichlet_nodes(dirichlet_nodes);
+  const Vector<double> column_robin_nodes(robin_nodes);
+  const Vector<double> column_robin_diagonal(robin_matrix_diagonal);
+  const Vector<double> column_robin_diagonal_imag(robin_matrix_diagonal_imag);
+
+  // The components of the potential share the integral matrices, and often
+  // the rest of the matrix as well. The real and the imaginary part have
+  // the same constraints but for the inhomogeneities.
+  std::vector<double> data;
+  for (const auto i : this_cpu_set)
+    {
+      data.push_back(dirichlet_nodes(i));
+      const bool robin = robin_nodes(i) == 1;
+      data.push_back(robin ? 1. : 0.);
+      data.push_back(robin ? double(robin_matrix_diagonal(i)) : 0.);
+      data.push_back(robin ? double(robin_matrix_diagonal_imag(i)) : 0.);
+      data.push_back(constraints.is_constrained(i) ? 1. : 0.);
+      if (constraints.is_constrained(i))
+        for (const auto &entry : *constraints.get_constraint_entries(i))
+          {
+            data.push_back(entry.first);
+            data.push_back(entry.second);
+          }
+    }
+  const bool changed =
+    Utilities::MPI::max((data != dense_lu_data) ? 1u : 0u, mpi_communicator) >
+    0;
+  if (dense_lu.is_factorized() && !changed)
+    {
+      pcout << "Dense LU: the factors of the previous solve" << std::endl;
+      return;
+    }
+
+  // The matrices have the same pattern, so that their rows list the same
+  // columns.
+  const bool helmholtz = kernel_type == "helmholtz";
+  std::vector<const TrilinosWrappers::SparseMatrix *> matrices = {
+    &neumann_matrix, &dirichlet_matrix};
+  if (helmholtz)
+    {
+      matrices.push_back(&neumann_matrix_imag);
+      matrices.push_back(&dirichlet_matrix_imag);
+    }
+  const auto &column_map = neumann_matrix.trilinos_matrix().ColMap();
+  std::vector<types::global_dof_index> columns(column_map.NumMyElements());
+  for (unsigned int k = 0; k < columns.size(); ++k)
+    columns[k] = column_map.GID64(k);
+
+  Timer timer(mpi_communicator, true);
+  dense_lu.factorize(
+    this_cpu_set,
+    dense_lu_single_precision,
+    [&](const types::global_dof_index      i,
+        std::vector<std::complex<double>> &row) {
+      if (constraints.is_constrained(i))
+        {
+          row[i] = 1.;
+          for (const auto &entry : *constraints.get_constraint_entries(i))
+            row[entry.first] -= entry.second;
+          return;
+        }
+
+      std::array<double *, 4> values  = {};
+      int                    *indices = nullptr;
+      int                     n_entries = 0;
+      for (unsigned int m = 0; m < matrices.size(); ++m)
+        {
+          const Epetra_CrsMatrix &matrix = matrices[m]->trilinos_matrix();
+          int                     n_row_entries = 0;
+          int                    *row_indices   = nullptr;
+          const int               ierr =
+            matrix.ExtractMyRowView(matrix.LRID(
+                                      static_cast<long long int>(i)),
+                                    n_row_entries,
+                                    values[m],
+                                    row_indices);
+          AssertThrow(ierr == 0, ExcInternalError());
+          if (m == 0)
+            {
+              n_entries = n_row_entries;
+              indices   = row_indices;
+            }
+          AssertThrow(n_row_entries == n_entries &&
+                        std::equal(indices, indices + n_entries, row_indices),
+                      ExcInternalError());
+        }
+      for (int k = 0; k < n_entries; ++k)
+        {
+          const types::global_dof_index j = columns[indices[k]];
+          const std::complex<double>    n(values[0][k],
+                                       helmholtz ? values[2][k] : 0.);
+          const std::complex<double>    d(values[1][k],
+                                       helmholtz ? values[3][k] : 0.);
+          if (column_dirichlet_nodes(j) == 1)
+            row[j] = -d;
+          else
+            {
+              row[j] = n;
+              // The flux of a Robin node, -(a/b) phi.
+              if (column_robin_nodes(j) == 1)
+                row[j] += d * std::complex<double>(
+                                column_robin_diagonal(j),
+                                column_robin_diagonal_imag(j));
+            }
+        }
+      if (dirichlet_nodes(i) != 1)
+        row[i] += double(alpha(i));
+    });
+  dense_lu_data = data;
+  timer.stop();
+  pcout << "Dense LU of the complex matrix: " << dh.n_dofs() << " unknowns, "
+        << (dense_lu_single_precision ? "single" : "double") << " precision, "
+        << dense_lu.memory_consumption() * 1e-9 << " GB, " << timer.wall_time()
+        << " s" << std::endl;
 }
 
 

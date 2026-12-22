@@ -124,6 +124,7 @@
 #include "../include/collocation_fmm_operator.h"
 #include "../include/computational_domain.h"
 #include "../include/constrained_matrix.h"
+#include "../include/dense_complex_lu.h"
 #include "../include/galerkin_calderon_fmm_operator.h"
 #include "../include/galerkin_fmm_operator.h"
 #include "../include/projected_mapping.h"
@@ -435,6 +436,13 @@ public:
   /// complex system, using the current boundary masks and Robin coefficients.
   void
   assemble_preconditioner_complex();
+
+  /// Factorize the matrix of the complex collocation system, constraints
+  /// included, for Linear solver = LU. The factors of the previous solve
+  /// are kept if the integral matrices, the types of the nodes, the Robin
+  /// coefficients and the constraints are the same. Collective.
+  void
+  factorize_complex_system();
 
   /// Return the configured ILU or AMG preconditioner. Set complex=true for
   /// the complex-system preconditioner. The returned object is owned by this
@@ -1163,6 +1171,15 @@ public:
   /// The collocation matrices through the FMM; set up only for the
   /// collocation with Solution method = FMA, in 3D.
   CollocationFMMOperator collocation_fmm;
+
+  /// Linear solver = LU of the complex collocation problems: the factors,
+  /// whether they are in single precision, and what the matrix takes from
+  /// each own row and column besides the integral matrices, to tell whether
+  /// another component of the potential can use them.
+  DenseComplexLU      dense_lu;
+  bool                dense_lu_single_precision;
+  std::vector<double> dense_lu_data;
+
   /// The band of the collocation system on the near field of the FMM, for
   /// its preconditioner.
   TrilinosWrappers::SparseMatrix fmm_band_system;
