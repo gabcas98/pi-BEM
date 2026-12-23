@@ -313,9 +313,10 @@ public:
    * builds one pair of them for every leaf. Only the single-layer and
    * double-layer operators take this path; the others keep FEValues.
    *
-   * Returns whether the path is active: it needs a MappingQ, and it is
-   * checked against FEValues on every cell, the largest deviation being
-   * available from light_geometry_deviation(). On an
+   * Returns whether the path is active: it needs a MappingQ or a
+   * MappingFEField of tensor-product polynomials, and it is checked against
+   * FEValues on every cell, the largest deviation being available from
+   * light_geometry_deviation(). On an
    * ExactGeometry::ProjectedMapping the reconstruction is that of the mesh
    * mapping, and every point is projected onto the exact geometry.
    */

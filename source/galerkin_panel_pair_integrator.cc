@@ -4,6 +4,7 @@
 #include <deal.II/base/quadrature_lib.h>
 
 #include <deal.II/fe/fe_values.h>
+#include <deal.II/fe/mapping_fe_field.h>
 #include <deal.II/fe/mapping_q.h>
 
 #include <algorithm>
@@ -3268,11 +3269,18 @@ GalerkinPanelPairIntegrator<spacedim>::set_light_geometry(const bool enable)
   if (!enable)
     return false;
 
-  const auto *polynomial_mapping =
-    dynamic_cast<const MappingQ<spacedim - 1, spacedim> *>(&mapping);
-  if (polynomial_mapping == nullptr)
+  // A MappingQ, or the field of Mapping Type = FE, whose elements span the
+  // same polynomials on a cell.
+  unsigned int degree = 0;
+  if (const auto *q_mapping =
+        dynamic_cast<const MappingQ<spacedim - 1, spacedim> *>(&mapping))
+    degree = std::max(1U, q_mapping->get_degree());
+  else if (const auto *field_mapping =
+             dynamic_cast<const MappingFEField<spacedim - 1, spacedim> *>(
+               &mapping))
+    degree = std::max(1U, field_mapping->get_degree());
+  else
     return false;
-  const unsigned int degree = std::max(1U, polynomial_mapping->get_degree());
   AssertThrow(degree + 1 <= maximum_lagrange_nodes,
               ExcMessage("Mapping degree too high for the direct path."));
   const QGaussLobatto<1> lobatto(degree + 1);
