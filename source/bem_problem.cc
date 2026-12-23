@@ -6022,7 +6022,9 @@ BEMProblem<dim>::assemble_fmm_preconditioner()
           continue;
         }
       auto d = band_d.begin(i);
-      for (auto n = band_n.begin(i); n != band_n.end(i); ++n, ++d)
+      // end() copies the row: once, not at every entry.
+      const auto end = band_n.end(i);
+      for (auto n = band_n.begin(i); n != end; ++n, ++d)
         {
           const types::global_dof_index j = n->column();
           Assert(d->column() == j, ExcInternalError());
@@ -6154,7 +6156,9 @@ BEMProblem<dim>::assemble_fmm_preconditioner_complex()
           return;
         }
       auto d = band_d.begin(i);
-      for (auto n = band_n.begin(i); n != band_n.end(i); ++n, ++d)
+      // end() copies the row: once, not at every entry.
+      const auto end = band_n.end(i);
+      for (auto n = band_n.begin(i); n != end; ++n, ++d)
         {
           const types::global_dof_index j = n->column();
           Assert(d->column() == j, ExcInternalError());
