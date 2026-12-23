@@ -18,8 +18,11 @@
 // the Calderon preconditioner, GMRES, the errors and the indicators of the
 // adaptive refinement.
 
+#include <deal.II/base/timer.h>
+
 #include <array>
 #include <chrono>
+#include <complex>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
@@ -39,6 +42,246 @@
 #include "mapping_hanging_constraints.h"
 
 using namespace std;
+
+namespace
+{
+  // The control of an iteration that every process runs on its own copy of
+  // whole vectors: the copies may differ by rounding, and the processes, which
+  // take part in every product, have to stop at the same step, that of the
+  // residual of the first process.
+  template <typename Control>
+  class CollectiveControl : public Control
+  {
+  public:
+    template <typename... Arguments>
+    CollectiveControl(const MPI_Comm comm, const Arguments &...arguments)
+      : Control(arguments...)
+      , mpi_communicator(comm)
+    {}
+
+    SolverControl::State
+    check(const unsigned int step, const double value) override
+    {
+      return Control::check(step,
+                            Utilities::MPI::broadcast(mpi_communicator, value));
+    }
+
+  private:
+    const MPI_Comm mpi_communicator;
+  };
+} // namespace
+
+template <int dim>
+void
+BEMProblem<dim>::factorize_mixed_system(
+  const std::vector<char>                    &kind,
+  const std::vector<types::global_dof_index> &master,
+  const std::vector<char>                    &robin,
+  const Vector<double>                       &robin_coefficient,
+  const Vector<double>                       &robin_coefficient_imag,
+  const SparseMatrix<double>                 &mass,
+  const IndexSet                             &owned,
+  const double                                k_sign)
+{
+  using Complex                   = std::complex<double>;
+  const types::global_dof_index n = owned.size();
+  Timer                         timer(mpi_communicator, true);
+  const bool                    helmholtz = kernel_type == "helmholtz";
+
+  // The columns of the matrices, dense and with the same pattern.
+  const auto &column_map = mixed_single_layer.trilinos_matrix().ColMap();
+  std::vector<types::global_dof_index> columns(column_map.NumMyElements());
+  for (unsigned int c = 0; c < columns.size(); ++c)
+    columns[c] = column_map.GID64(c);
+  const auto view = [&](const TrilinosWrappers::SparseMatrix &matrix,
+                        const types::global_dof_index         i) {
+    const Epetra_CrsMatrix &epetra    = matrix.trilinos_matrix();
+    int                     n_entries = 0;
+    double                 *values    = nullptr;
+    int                    *indices   = nullptr;
+    const int               ierr      = epetra.ExtractMyRowView(
+      epetra.LRID(static_cast<long long int>(i)), n_entries, values, indices);
+    AssertThrow(ierr == 0 && n_entries == static_cast<int>(n),
+                ExcInternalError());
+    return std::make_pair(static_cast<const double *>(values),
+                          static_cast<const int *>(indices));
+  };
+
+  // The rows of the potentials need K^T: the own rows of the transpose, one
+  // after the other, from the columns of K on the other processes.
+  const std::vector<IndexSet> owned_by =
+    Utilities::MPI::all_gather(mpi_communicator, owned);
+  std::vector<unsigned int> owner(n);
+  std::vector<std::size_t>  position(n);
+  for (unsigned int process = 0; process < owned_by.size(); ++process)
+    {
+      std::size_t k = 0;
+      for (const auto i : owned_by[process])
+        {
+          owner[i]    = process;
+          position[i] = k++;
+        }
+    }
+  const std::size_t n_owned   = owned.n_elements();
+  const auto        transpose = [&](const TrilinosWrappers::SparseMatrix &K) {
+    std::vector<int> send_counts(n_mpi_processes),
+      send_offsets(n_mpi_processes), receive_counts(n_mpi_processes),
+      receive_offsets(n_mpi_processes);
+    AssertThrow(n_owned * n <=
+                  static_cast<std::size_t>(std::numeric_limits<int>::max()),
+                ExcMessage("Too many entries in a message."));
+    for (unsigned int q = 0, sent = 0, received = 0; q < n_mpi_processes; ++q)
+      {
+        send_counts[q] = receive_counts[q] = n_owned * owned_by[q].n_elements();
+        send_offsets[q]    = sent;
+        receive_offsets[q] = received;
+        sent += send_counts[q];
+        received += receive_counts[q];
+      }
+    std::vector<double> send(n_owned * n), receive(n_owned * n);
+    // For the process q, my rows one after the other, each at its columns.
+    for (const auto e : owned)
+      {
+        const auto [values, indices] = view(K, e);
+        for (types::global_dof_index c = 0; c < n; ++c)
+          {
+            const types::global_dof_index i = columns[indices[c]];
+            const unsigned int            q = owner[i];
+            send[send_offsets[q] + position[e] * owned_by[q].n_elements() +
+                 position[i]]               = values[c];
+          }
+      }
+    const int ierr = MPI_Alltoallv(send.data(),
+                                   send_counts.data(),
+                                   send_offsets.data(),
+                                   MPI_DOUBLE,
+                                   receive.data(),
+                                   receive_counts.data(),
+                                   receive_offsets.data(),
+                                   MPI_DOUBLE,
+                                   mpi_communicator);
+    AssertThrowMPI(ierr);
+    for (types::global_dof_index e = 0; e < n; ++e)
+      for (std::size_t k = 0; k < n_owned; ++k)
+        send[k * n + e] =
+          receive[receive_offsets[owner[e]] + position[e] * n_owned + k];
+    return send;
+  };
+  const std::vector<double> transposed = transpose(mixed_double_layer);
+  const std::vector<double> transposed_imag =
+    helmholtz ? transpose(mixed_double_layer_imag) : std::vector<double>();
+
+  // Add the row of the operators of the index e, the flux of the Robin part
+  // eliminated: V and -K for a flux, k K^T and W for a potential.
+  const auto coefficient = [&](const types::global_dof_index j) {
+    return robin[j] ? Complex(robin_coefficient[j], robin_coefficient_imag[j]) :
+                      Complex();
+  };
+  std::vector<Complex> flux_entries(n), potential_entries(n);
+  const auto           add_row = [&](const types::global_dof_index e,
+                           std::vector<Complex>         &row) {
+    const bool is_flux = kind[e] == 0;
+    const auto fill = [&](const TrilinosWrappers::SparseMatrix &matrix,
+                          const Complex                         factor,
+                          std::vector<Complex>                 &entries,
+                          const bool                            add) {
+      const auto [values, indices] = view(matrix, e);
+      for (types::global_dof_index c = 0; c < n; ++c)
+        {
+          Complex &entry = entries[columns[indices[c]]];
+          entry = (add ? entry : Complex()) + factor * values[c];
+        }
+    };
+    if (is_flux)
+      {
+        fill(mixed_single_layer, 1.0, flux_entries, false);
+        fill(mixed_double_layer, -k_sign, potential_entries, false);
+        if (helmholtz)
+          {
+            fill(mixed_single_layer_imag, Complex(0, 1), flux_entries, true);
+            fill(mixed_double_layer_imag,
+                 Complex(0, -k_sign),
+                 potential_entries,
+                 true);
+          }
+      }
+    else
+      {
+        const std::size_t begin = position[e] * n;
+        for (types::global_dof_index j = 0; j < n; ++j)
+          flux_entries[j] =
+            k_sign * Complex(transposed[begin + j],
+                             helmholtz ? transposed_imag[begin + j] : 0.0);
+        fill(mixed_hypersingular, 1.0, potential_entries, false);
+        if (helmholtz)
+          fill(mixed_hypersingular_imag,
+               Complex(0, 1),
+               potential_entries,
+               true);
+        for (auto entry = mass.begin(e); entry != mass.end(e); ++entry)
+          potential_entries[entry->column()] +=
+            0.5 * entry->value() * coefficient(entry->column());
+      }
+    for (types::global_dof_index j = 0; j < n; ++j)
+      if (kind[j] == 0)
+        row[j] += flux_entries[j];
+      else if (kind[j] == 1)
+        row[master[j]] +=
+          potential_entries[j] - coefficient(j) * flux_entries[j];
+  };
+
+  // The row of a free potential collects those of the copies tied to it,
+  // which other processes may own.
+  std::map<types::global_dof_index, std::vector<types::global_dof_index>> tied;
+  using Row = std::pair<types::global_dof_index, std::vector<Complex>>;
+  std::map<unsigned int, std::vector<Row>> to_send;
+  for (const auto e : owned)
+    if (kind[e] == 1 && master[e] != e)
+      {
+        if (owner[master[e]] == this_mpi_process)
+          tied[master[e]].push_back(e);
+        else
+          {
+            std::vector<Complex> row(n);
+            add_row(e, row);
+            to_send[owner[master[e]]].emplace_back(master[e], std::move(row));
+          }
+      }
+  std::map<types::global_dof_index, std::vector<Complex>> received;
+  for (const auto &[process, rows] :
+       Utilities::MPI::some_to_some(mpi_communicator, to_send))
+    for (const auto &[i, values] : rows)
+      {
+        std::vector<Complex> &sum = received[i];
+        sum.resize(n);
+        for (types::global_dof_index j = 0; j < n; ++j)
+          sum[j] += values[j];
+      }
+
+  dense_lu.factorize(
+    owned,
+    dense_lu_single_precision,
+    [&](const types::global_dof_index i, std::vector<Complex> &row) {
+      if (kind[i] == 2 || master[i] != i)
+        {
+          row[i] = 1.0;
+          return;
+        }
+      add_row(i, row);
+      if (const auto copies = tied.find(i); copies != tied.end())
+        for (const auto e : copies->second)
+          add_row(e, row);
+      if (const auto others = received.find(i); others != received.end())
+        for (types::global_dof_index j = 0; j < n; ++j)
+          row[j] += others->second[j];
+    });
+  pcout << "Dense LU of the mixed Galerkin matrix: " << n << " unknowns, "
+        << (dense_lu_single_precision ? "single" : "double") << " precision, "
+        << dense_lu.memory_consumption() * 1e-9 << " GB, " << timer.wall_time()
+        << " s" << std::endl;
+}
+
+
 
 template <int dim>
 void
@@ -1265,13 +1508,15 @@ BEMProblem<dim>::solve_galerkin_mixed(
       // GMRES stops when the preconditioned residual falls below the given
       // fraction of the preconditioned right-hand side: from zero, its
       // reduction relative to the start.
-      SolverControl control(std::max(solver_control.max_steps(), 5000u),
-                            1e-300);
-      const auto    set_tolerance = [&](const auto &preconditioner) {
+      CollectiveControl<SolverControl> control(
+        mpi_communicator, std::max(solver_control.max_steps(), 5000u), 1e-300);
+      const auto set_tolerance = [&](const auto &preconditioner) {
         Vector<double> preconditioned_rhs(n_parts * n);
         preconditioner.vmult(preconditioned_rhs, rhs);
-        control.set_tolerance(mixed_galerkin_solver_reduction *
-                              preconditioned_rhs.l2_norm());
+        control.set_tolerance(
+          mixed_galerkin_solver_reduction *
+          Utilities::MPI::broadcast(mpi_communicator,
+                                    preconditioned_rhs.l2_norm()));
       };
       SolverGMRES<Vector<double>> gmres(
         control, SolverGMRES<Vector<double>>::AdditionalData(400));
@@ -1314,7 +1559,126 @@ BEMProblem<dim>::solve_galerkin_mixed(
               preconditioner.inverse_imag[i] = s != 0.0 ? -b / s : 0.0;
             }
         }
-      if (mixed_galerkin_preconditioner == "calderon")
+      if (linear_solver == "LU")
+        {
+          AssertThrow(n_parts == 2 && !through_fmm,
+                      ExcMessage("Linear solver = LU: a complex problem with "
+                                 "Solution method = Direct."));
+          // The complex matrix of the block operator, factorized once for
+          // the components with the same coefficients of the Robin part.
+          std::vector<double> data(2 * n), layout(2 * n);
+          for (types::global_dof_index e = 0; e < n; ++e)
+            {
+              data[2 * e]       = robin[e] ? robin_coefficient[e] : 0.0;
+              data[2 * e + 1]   = robin[e] ? robin_coefficient_imag[e] : 0.0;
+              layout[2 * e]     = role[e];
+              layout[2 * e + 1] = master[e];
+            }
+          data.insert(data.end(), layout.begin(), layout.end());
+          if (reuse && dense_lu.is_factorized() && data == dense_lu_data)
+            pcout << "Dense LU: the factors of the previous solve" << std::endl;
+          else
+            {
+              // 0 the flux unknowns, 1 the potentials, 2 the identity rows.
+              std::vector<char> kind(n, 2);
+              for (types::global_dof_index e = 0; e < n; ++e)
+                if (role[e] == flux)
+                  kind[e] = 0;
+                else if (role[e] == free_potential || role[e] == tied_potential)
+                  kind[e] = 1;
+              factorize_mixed_system(kind,
+                                     master,
+                                     robin,
+                                     robin_coefficient,
+                                     robin_coefficient_imag,
+                                     mass,
+                                     owned,
+                                     k_sign);
+              dense_lu_data = data;
+            }
+
+          // Flexible GMRES on the rows scaled by the diagonal, as its other
+          // preconditioners stop on them, with the factors as the
+          // preconditioner, which recover the digits of single precision.
+          struct ScaledOperator
+          {
+            const BlockOperator &block;
+            const Diagonal      &scaling;
+            void
+            vmult(Vector<double> &y, const Vector<double> &x) const
+            {
+              Vector<double> rows;
+              block.vmult(rows, x);
+              scaling.vmult(y, rows);
+            }
+          } scaled{block, preconditioner};
+          struct ScaledFactors
+          {
+            const DenseComplexLU &factors;
+            const Diagonal       &scaling;
+            void
+            vmult(Vector<double> &y, const Vector<double> &x) const
+            {
+              const types::global_dof_index     n = scaling.inverse.size();
+              std::vector<std::complex<double>> values(n);
+              for (types::global_dof_index i = 0; i < n; ++i)
+                values[i] = std::complex<double>(x[i], x[n + i]) /
+                            std::complex<double>(scaling.inverse[i],
+                                                 scaling.inverse_imag[i]);
+              factors.solve(values);
+              y.reinit(2 * n, true);
+              for (types::global_dof_index i = 0; i < n; ++i)
+                {
+                  y[i]     = values[i].real();
+                  y[n + i] = values[i].imag();
+                }
+            }
+          } factors{dense_lu, preconditioner};
+          Vector<double> scaled_rhs;
+          preconditioner.vmult(scaled_rhs, rhs);
+          set_tolerance(preconditioner);
+          // Correct the solution with a few steps on its true residual, until
+          // this meets the tolerance or stops falling: on large matrices
+          // rounding keeps it above the tolerance.
+          const double rhs_norm =
+            Utilities::MPI::broadcast(mpi_communicator, scaled_rhs.l2_norm());
+          double         norm = rhs_norm;
+          Vector<double> residual(scaled_rhs), correction(n_parts * n), y;
+          x = 0;
+          for (unsigned int cycle = 0; cycle < 10 && norm > control.tolerance();
+               ++cycle)
+            {
+              CollectiveControl<IterationNumberControl> steps(
+                mpi_communicator, 5, 0.5 * control.tolerance());
+              SolverFGMRES<Vector<double>> flexible(steps);
+              correction = 0;
+              flexible.solve(scaled, correction, residual, factors);
+              gmres_steps += steps.last_step();
+              correction += x;
+              scaled.vmult(y, correction);
+              residual = scaled_rhs;
+              residual -= y;
+              const double previous = norm;
+              norm =
+                Utilities::MPI::broadcast(mpi_communicator, residual.l2_norm());
+              if (norm >= previous)
+                {
+                  norm = previous;
+                  break;
+                }
+              x = correction;
+              if (norm > 0.1 * previous)
+                break;
+            }
+          AssertThrow(norm <= 1e-8 * rhs_norm,
+                      ExcMessage("The factors of the dense LU leave a "
+                                 "relative residual of " +
+                                 std::to_string(norm / rhs_norm) +
+                                 "; set Dense LU precision = double."));
+          pcout << "Dense LU: relative residual " << norm / rhs_norm
+                << std::endl;
+        }
+      else if (mixed_galerkin_preconditioner == "calderon")
         {
           // The Calderon preconditioner (MixedCalderonPreconditioner), with
           // a rank-one term for each piece of the Dirichlet part: its flux
@@ -2083,6 +2447,8 @@ BEMProblem<dim>::solve_galerkin_mixed(
           double_layer_imag.clear();
           hypersingular_imag.clear();
           calderon.reset();
+          dense_lu.clear();
+          dense_lu_data.clear();
           mixed_operators_size = 0;
         }
     }
@@ -2098,6 +2464,20 @@ BEMProblem<dim>::solve_galerkin_mixed(
     }
 }
 
+
+#define INSTANTIATE(dim)                                 \
+  template void BEMProblem<dim>::factorize_mixed_system( \
+    const std::vector<char> &,                           \
+    const std::vector<types::global_dof_index> &,        \
+    const std::vector<char> &,                           \
+    const Vector<double> &,                              \
+    const Vector<double> &,                              \
+    const SparseMatrix<double> &,                        \
+    const IndexSet &,                                    \
+    const double)
+INSTANTIATE(2);
+INSTANTIATE(3);
+#undef INSTANTIATE
 
 template void
 BEMProblem<2>::solve_galerkin_mixed(

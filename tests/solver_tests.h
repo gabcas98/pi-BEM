@@ -49,7 +49,8 @@ namespace solver_tests
     {"phi_nodes", R"(Phi Nodes error L_inf norm: (\S+))"},
     {"robin_residual", R"(Robin Nodes Residual error L_2 norm: (\S+))"},
     {"steps", R"(Solve terminated at step (\d+))"},
-    {"few_steps", R"(Solve terminated at step (\d+))"}};
+    {"few_steps", R"(Solve terminated at step (\d+))"},
+    {"few_iterations", R"(GMRES iterations: (\d+))"}};
 
   // Set every occurrence of a parameter; add it to BEMProblem<3>, or to
   // BoundaryConditions<3> for Errors, if the file does not have it.
@@ -88,7 +89,8 @@ namespace solver_tests
   // Run the case and write the last value of each quantity to deallog. On
   // a failure the output of the solver goes to std::cerr. few_steps tells
   // whether GMRES took at most three steps: with a dense factorization the
-  // number itself changes with the rounding of the BLAS.
+  // number itself changes with the rounding of the BLAS; few_iterations
+  // the same, at most five, for the mixed Galerkin problem, solved to 1e-12.
   inline void
   run(const std::string              &base,
       const Settings                 &settings,
@@ -153,6 +155,8 @@ namespace solver_tests
           value = (*match)[1];
         if (name == "few_steps" && value != "missing")
           value = std::stoi(value) <= 3 ? "yes" : "no, " + value;
+        if (name == "few_iterations" && value != "missing")
+          value = std::stoi(value) <= 5 ? "yes" : "no, " + value;
         deallog << name << ": " << value << std::endl;
       }
   }

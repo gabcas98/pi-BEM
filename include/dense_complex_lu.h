@@ -85,6 +85,11 @@ public:
   vmult(TrilinosWrappers::MPI::BlockVector       &dst,
         const TrilinosWrappers::MPI::BlockVector &src) const;
 
+  /// values = (L U)^-1 P values, with the vector whole on every process.
+  /// Collective.
+  void
+  solve(std::vector<std::complex<double>> &values) const;
+
   /// The memory of the factors on all processes, in bytes. Collective.
   double
   memory_consumption() const;
@@ -109,6 +114,9 @@ private:
   void
   solve(const Factors<number>             &factors,
         std::vector<std::complex<double>> &values) const;
+
+  void
+  sum_over_processes(std::vector<std::complex<double>> &values) const;
 
   /// Set the grid of processes and the layout for a matrix of size n.
   void

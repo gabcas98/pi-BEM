@@ -1804,11 +1804,9 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
       AssertThrow(DenseComplexLU::is_available(),
                   ExcMessage("Linear solver = LU needs a deal.II configured "
                              "with ScaLAPACK."));
-      AssertThrow(boundary_integral_formulation == "collocation" &&
-                    solution_method == "Direct",
-                  ExcMessage("Linear solver = LU factorizes the matrices of "
-                             "Boundary integral formulation = collocation, "
-                             "Solution method = Direct."));
+      AssertThrow(solution_method == "Direct",
+                  ExcMessage("Linear solver = LU factorizes the dense "
+                             "matrices of Solution method = Direct."));
     }
 
   mapping_type                   = prm.get("Mapping Type");

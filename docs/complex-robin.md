@@ -516,10 +516,24 @@ a square is the fastest; with a prime number of processes some may stay idle.
 Set `OPENBLAS_NUM_THREADS=1`, or the variable of the BLAS in use, when there
 is a process on every core.
 
-deal.II must be configured with ScaLAPACK. Real problems, `FMA`, the Galerkin
-formulation and Neumann conditions on the whole surface stop with a message.
+deal.II must be configured with ScaLAPACK. Real problems, `FMA` and, in
+collocation, Neumann conditions on the whole surface stop with a message.
 `Linear solver = MUMPS` is for the real problems: a complex one prints a line
 and is solved with GMRES.
+
+The mixed Galerkin system takes the same option (`Boundary integral
+formulation = galerkin`): the complex matrix of the unknowns, the flux on the
+Dirichlet part and the potential elsewhere, with the flux of the Robin part
+eliminated, comes from the rows of `V`, `K`, `W` and of the transpose of `K`
+(`BEMProblem::factorize_mixed_system()`). Flexible GMRES reduces the residual
+scaled by the diagonal to `Mixed Galerkin solver reduction`, 1e-12 by default,
+or to the level where rounding stops it, which the solver prints, mostly in
+three or four steps. It needs no Calderon preconditioner. A floating
+hemisphere with Ka = 1 in a cylindrical domain, seven complex components,
+quadratic elements, 2598 unknowns, 10 processes: 800 to 1450 steps and 120 s
+with the diagonal preconditioner, 3 or 4 steps and less than 1 s with `LU`,
+factorization (0.16 s) included, for the same added mass and damping to the
+printed digits.
 
 ### Assembly of the collocation matrices
 

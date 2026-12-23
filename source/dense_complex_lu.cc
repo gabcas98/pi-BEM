@@ -548,6 +548,32 @@ DenseComplexLU::solve(const Factors<number>             &factors,
 
 
 void
+DenseComplexLU::solve(std::vector<std::complex<double>> &values) const
+{
+  Assert(factorized, ExcNotInitialized());
+  AssertDimension(values.size(), static_cast<std::size_t>(n));
+
+  // The factors in single precision take vectors of any size without
+  // overflow or underflow.
+  double scale = 0.;
+  for (const auto &value : values)
+    scale = std::max(scale, std::abs(value));
+  if (scale == 0.)
+    return;
+  for (auto &value : values)
+    value /= scale;
+  if (single)
+    solve(factors_single, values);
+  else
+    solve(factors_double, values);
+  sum_over_processes(values);
+  for (auto &value : values)
+    value *= scale;
+}
+
+
+
+void
 DenseComplexLU::vmult(TrilinosWrappers::MPI::BlockVector       &dst,
                       const TrilinosWrappers::MPI::BlockVector &src) const
 {
@@ -560,40 +586,30 @@ DenseComplexLU::vmult(TrilinosWrappers::MPI::BlockVector       &dst,
   const IndexSet owned = src.block(0).locally_owned_elements();
   for (const auto i : owned)
     values[i] = std::complex<double>(src.block(0)(i), src.block(1)(i));
-  const auto sum = [&]() {
-    const int ierr =
-      MPI_Allreduce(MPI_IN_PLACE,
-                    values.data(),
-                    n,
-                    Utilities::MPI::mpi_type_id_for_type<std::complex<double>>,
-                    MPI_SUM,
-                    mpi_communicator);
-    AssertThrowMPI(ierr);
-  };
-  sum();
-
-  // The factors in single precision take vectors of any size without
-  // overflow or underflow.
-  double scale = 0.;
-  for (const auto &value : values)
-    scale = std::max(scale, std::abs(value));
-  if (scale > 0.)
-    {
-      for (auto &value : values)
-        value /= scale;
-      if (single)
-        solve(factors_single, values);
-      else
-        solve(factors_double, values);
-      sum();
-    }
-
+  sum_over_processes(values);
+  solve(values);
   for (const auto i : owned)
     {
-      dst.block(0)(i) = scale * values[i].real();
-      dst.block(1)(i) = scale * values[i].imag();
+      dst.block(0)(i) = values[i].real();
+      dst.block(1)(i) = values[i].imag();
     }
   dst.compress(VectorOperation::insert);
+}
+
+
+
+void
+DenseComplexLU::sum_over_processes(
+  std::vector<std::complex<double>> &values) const
+{
+  const int ierr =
+    MPI_Allreduce(MPI_IN_PLACE,
+                  values.data(),
+                  values.size(),
+                  Utilities::MPI::mpi_type_id_for_type<std::complex<double>>,
+                  MPI_SUM,
+                  mpi_communicator);
+  AssertThrowMPI(ierr);
 }
 
 

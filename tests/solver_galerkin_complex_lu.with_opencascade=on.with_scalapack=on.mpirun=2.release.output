@@ -1,0 +1,7 @@
+
+DEAL::mixed_flux_real: 0.0747613
+DEAL::mixed_potential_real: 0.000592498
+DEAL::mixed_flux: 0.0678791
+DEAL::mixed_potential: 0.0104098
+DEAL::mixed_robin_flux: 0.068535
+DEAL::few_iterations: yes

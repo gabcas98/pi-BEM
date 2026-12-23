@@ -482,6 +482,22 @@ public:
   void
   factorize_complex_system();
 
+  /// Factorize the complex matrix of the mixed Galerkin problem, dense, for
+  /// Linear solver = LU: the unknowns are the flux where kind is 0 and the
+  /// potential where it is 1, one for all indices with the same master; the
+  /// other rows are those of the identity. The matrix is that of the
+  /// operators mixed_*, of the sign of K, and of the coefficients a/b of the
+  /// Robin part, whose flux -(a/b) u is eliminated. Collective.
+  void
+  factorize_mixed_system(const std::vector<char>                    &kind,
+                         const std::vector<types::global_dof_index> &master,
+                         const std::vector<char>                    &robin,
+                         const Vector<double>       &robin_coefficient,
+                         const Vector<double>       &robin_coefficient_imag,
+                         const SparseMatrix<double> &mass,
+                         const IndexSet             &owned,
+                         const double                k_sign);
+
   /// The preconditioner of the complex collocation system through the FMM:
   /// the near band of the system, complex Robin coefficients and constraints
   /// included, factorized on every process. Kept as the factors of
@@ -1227,7 +1243,8 @@ public:
   /// The cells of the collocation assembly, dense and near the FMM.
   CollocationPanels collocation_panels;
 
-  /// Linear solver = LU of the complex collocation problems: the factors,
+  /// Linear solver = LU of the complex problems, collocation and mixed
+  /// Galerkin: the factors,
   /// whether they are in single precision, and what the matrix takes from
   /// each own row and column besides the integral matrices, to tell whether
   /// another component of the potential can use them.
