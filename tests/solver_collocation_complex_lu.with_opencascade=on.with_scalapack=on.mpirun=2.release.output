@@ -2,4 +2,4 @@
 DEAL::phi_nodes: 0.00626689
 DEAL::flux: 0.0682755
 DEAL::gradient: 0.0615189
-DEAL::steps: 2
+DEAL::few_steps: yes

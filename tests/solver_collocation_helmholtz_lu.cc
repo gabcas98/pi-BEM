@@ -13,5 +13,5 @@ main(int argc, char **argv)
                     solver_tests::unrefined_in_debug(
                       {{"Linear solver", "LU"},
                        {"Dense LU precision", "double"}}),
-                    {"phi_nodes", "flux", "gradient", "steps"});
+                    {"phi_nodes", "flux", "gradient", "few_steps"});
 }

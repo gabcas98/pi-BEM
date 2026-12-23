@@ -11,5 +11,5 @@ main(int argc, char **argv)
   solver_tests::run("sphere_complex_galerkin.prm",
                     solver_tests::unrefined_in_debug(
                       {{"Errors", "exact solution"}, {"Linear solver", "LU"}}),
-                    {"phi_nodes", "flux", "gradient", "steps"});
+                    {"phi_nodes", "flux", "gradient", "few_steps"});
 }
