@@ -1,0 +1,7 @@
+
+DEAL::kappa 0.00000, evaluate: finite: yes, as the direct sum: yes
+DEAL::kappa 0.00000, evaluate_combined_sets: finite: yes, as the direct sum: yes
+DEAL::kappa 0.00000, evaluate_multiple: finite: yes, as the direct sum: yes
+DEAL::kappa 0.00000, evaluate_with_gradient: finite: yes, as the direct sum: yes
+DEAL::kappa 3.00000, evaluate: finite: yes, as the direct sum: yes
+DEAL::kappa 3.00000, evaluate_combined_sets: finite: yes, as the direct sum: yes

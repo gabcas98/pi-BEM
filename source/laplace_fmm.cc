@@ -765,15 +765,19 @@ namespace
    * single-precision instruction, relative error 4e-4, refined by two
    * Newton steps in double precision to about 1e-13, well below the
    * truncation of the expansions. The zeros are replaced by ones before the
-   * estimate, so that no infinity or NaN arises.
+   * estimate, so that no infinity or NaN arises. So are the values below the
+   * smallest normal number in single precision, 1.2e-38, whose estimate is
+   * infinite: points closer than 1e-18, as two nodes on an edge that differ
+   * by rounding, count as the same point.
    */
   inline __m256d
   inverse_sqrt(const __m256d r2)
   {
-    const __m256d positive = _mm256_cmp_pd(r2, _mm256_setzero_pd(), _CMP_GT_OQ);
-    const __m256d one      = _mm256_set1_pd(1.);
-    const __m256d safe     = _mm256_blendv_pd(one, r2, positive);
-    __m256d       y = _mm256_cvtps_pd(_mm_rsqrt_ps(_mm256_cvtpd_ps(safe)));
+    const __m256d positive =
+      _mm256_cmp_pd(r2, _mm256_set1_pd(1e-36), _CMP_GT_OQ);
+    const __m256d one  = _mm256_set1_pd(1.);
+    const __m256d safe = _mm256_blendv_pd(one, r2, positive);
+    __m256d       y    = _mm256_cvtps_pd(_mm_rsqrt_ps(_mm256_cvtpd_ps(safe)));
     const __m256d half_r2      = _mm256_mul_pd(_mm256_set1_pd(0.5), safe);
     const __m256d three_halves = _mm256_set1_pd(1.5);
     y                          = _mm256_mul_pd(
