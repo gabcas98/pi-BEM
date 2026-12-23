@@ -261,7 +261,7 @@ CollocationPanels::closest_point(const unsigned int cell,
     [&](const Point<2> &reference) { return position(cell, reference); },
     [&](const Point<2> &reference,
         Point<3>       &real_point,
-        Tensor<1, 3>  (&tangents)[2]) {
+        Tensor<1, 3>(&tangents)[2]) {
       TensorMapKernel::evaluate(n_map_nodes,
                                 cells[cell].nodes.data(),
                                 map_basis.data(),
@@ -422,7 +422,7 @@ CollocationPanels::add_rows(const Rule     &rule,
           const double inverse_square = 1. / (rx * rx + ry * ry + rz * rz);
           const double inverse        = std::sqrt(inverse_square);
           single_values[q]            = factor * inverse * JxW[q];
-          double_values[q] = -factor * inverse * inverse_square *
+          double_values[q]            = -factor * inverse * inverse_square *
                              (rx * nx[q] + ry * ny[q] + rz * nz[q]);
         }
       if (laplace_sum != nullptr)
@@ -464,11 +464,10 @@ CollocationPanels::add_imaginary_rows(const Rule     &rule,
   single_values.resize(rule.size);
   for (unsigned int q = 0; q < rule.size; ++q)
     {
-      const Tensor<1, 3> R({rule.x[q] - target[0],
-                            rule.y[q] - target[1],
-                            rule.z[q] - target[2]});
-      Tensor<1, 3>       D;
-      double             s;
+      const Tensor<1, 3> R(
+        {rule.x[q] - target[0], rule.y[q] - target[1], rule.z[q] - target[2]});
+      Tensor<1, 3> D;
+      double       s;
       HelmholtzKernel::imaginary_kernels(R, D, s, kernel_parameter);
       single_values[q] = s * rule.JxW[q];
       double_values[q] = D[0] * rule.normal_x[q] + D[1] * rule.normal_y[q] +
@@ -519,9 +518,8 @@ CollocationPanels::singular_rule(const unsigned int shape,
     if (found != singular_rules.end())
       return *found->second;
   }
-  auto rule =
-    std::make_unique<const QSplit<2>>(QDuffy(order, 1.0),
-                                      support_points[shape]);
+  auto rule = std::make_unique<const QSplit<2>>(QDuffy(order, 1.0),
+                                                support_points[shape]);
   std::unique_lock<std::shared_mutex> lock(singular_mutex);
   return *singular_rules.emplace(key, std::move(rule)).first->second;
 }

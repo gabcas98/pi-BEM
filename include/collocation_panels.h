@@ -117,10 +117,10 @@ public:
 
   /// The rule with the points of a reference quadrature on a cell.
   void
-  evaluate(const unsigned int                       cell,
-           const ArrayView<const Point<2>>         &points,
-           const ArrayView<const double>           &weights,
-           Rule                                    &rule) const;
+  evaluate(const unsigned int               cell,
+           const ArrayView<const Point<2>> &points,
+           const ArrayView<const double>   &weights,
+           Rule                            &rule) const;
 
   /**
    * Add to the rows of the double and of the single layer at x, one entry
@@ -145,12 +145,12 @@ public:
   /// The same as add_rows() with the points of a reference quadrature, a
   /// group at a time.
   void
-  integrate(const unsigned int       cell,
-            const Quadrature<2>     &quadrature,
-            const Point<3>          &x,
-            double                  *double_layer,
-            double                  *single_layer,
-            double                  *laplace_sum) const;
+  integrate(const unsigned int   cell,
+            const Quadrature<2> &quadrature,
+            const Point<3>      &x,
+            double              *double_layer,
+            double              *single_layer,
+            double              *laplace_sum) const;
 
   /// The rule for the 1/r singularity at the support point of a shape
   /// function, kept for the next cells.

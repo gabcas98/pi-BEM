@@ -2421,11 +2421,10 @@ BEMProblem<dim>::setup_collocation_panels()
         degree = mapping_degree;
       else if (interpolate_exact_geometry)
         degree = geometry_degree_in_use;
-      const auto kernel = kernel_type == "screened" ?
-                            CollocationPanels::Kernel::screened :
-                          kernel_type == "helmholtz" ?
-                            CollocationPanels::Kernel::helmholtz :
-                            CollocationPanels::Kernel::laplace;
+      const auto kernel =
+        kernel_type == "screened"  ? CollocationPanels::Kernel::screened :
+        kernel_type == "helmholtz" ? CollocationPanels::Kernel::helmholtz :
+                                     CollocationPanels::Kernel::laplace;
       AssertThrow(kernel != CollocationPanels::Kernel::laplace ||
                     kernel_type == "laplace",
                   ExcMessage("Unknown kernel type: " + kernel_type));
@@ -2477,11 +2476,12 @@ BEMProblem<dim>::assemble_collocation_panels(
             {
               int       n_entries = 0;
               int      *indices   = nullptr;
-              const int ierr      = matrix.ExtractMyRowView(
-                matrix.LRID(static_cast<long long int>(rows[r])),
-                n_entries,
-                entries[r][m],
-                indices);
+              const int ierr =
+                matrix.ExtractMyRowView(matrix.LRID(
+                                          static_cast<long long int>(rows[r])),
+                                        n_entries,
+                                        entries[r][m],
+                                        indices);
               AssertThrow(ierr == 0 &&
                             static_cast<types::global_dof_index>(n_entries) ==
                               dh.n_dofs() &&
@@ -2493,7 +2493,7 @@ BEMProblem<dim>::assemble_collocation_panels(
       // A group of cells at a time, their regular rules evaluated once for
       // all rows. A bit of near[i] tells that a cell of the group holds the
       // node i or a double node of it.
-      constexpr unsigned int                                    group = 64;
+      constexpr unsigned int                                       group = 64;
       std::vector<typename DoFHandler<2, 3>::active_cell_iterator> cells;
       for (const auto &cell : dh.active_cell_iterators())
         cells.push_back(cell);
@@ -2519,8 +2519,8 @@ BEMProblem<dim>::assemble_collocation_panels(
                                           rules[c]);
               for (unsigned int j = 0; j < n_shapes; ++j)
                 {
-                  positions[c][j] = column_map.LID(
-                    static_cast<long long int>(cell_dofs[c][j]));
+                  positions[c][j] =
+                    column_map.LID(static_cast<long long int>(cell_dofs[c][j]));
                   for (const auto i : double_nodes_set[cell_dofs[c][j]])
                     near[i] |= std::uint64_t(1) << c;
                 }
@@ -2537,24 +2537,23 @@ BEMProblem<dim>::assemble_collocation_panels(
                   {
                     const unsigned int cell    = begin + c;
                     double             laplace = 0;
-                    const double       reach =
-                      (quasi_singular_distance_ratio + 1.0) *
-                      collocation_panels.diameter(cell);
+                    const double reach = (quasi_singular_distance_ratio + 1.0) *
+                                         collocation_panels.diameter(cell);
                     CollocationRule rule = CollocationRule::regular;
                     neumann_row          = 0;
                     dirichlet_row        = 0;
                     if ((near[i] >> c & 1) != 0 ||
                         x.distance_square(collocation_panels.center(cell)) <=
                           reach * reach)
-                      rule = integrate_panel_rows(cell,
-                                                  cell_dofs[c],
-                                                  i,
-                                                  x,
-                                                  neumann_row,
-                                                  dirichlet_row,
-                                                  statistics,
-                                                  laplace_sums ? &laplace :
-                                                                 nullptr);
+                      rule =
+                        integrate_panel_rows(cell,
+                                             cell_dofs[c],
+                                             i,
+                                             x,
+                                             neumann_row,
+                                             dirichlet_row,
+                                             statistics,
+                                             laplace_sums ? &laplace : nullptr);
                     if (rule == CollocationRule::regular)
                       collocation_panels.add_rows(rules[c],
                                                   x,
@@ -2730,47 +2729,41 @@ BEMProblem<dim>::integrate_panel_rows(
       };
       // The double and the single layer have a rule each, by the exponent
       // of their kernels.
-      adapt(quasi_singular_neumann_quadrature_order,
-            statistics.adaptive_unconverged_quasi_neumann,
-            statistics.adaptive_unconverged_quasi_dirichlet,
-            [&](const unsigned int order,
-                Vector<double>    &neumann,
-                Vector<double> &,
-                double &laplace) {
-              collocation_panels.integrate(
-                cell,
-                get_quasi_singular_quadrature(position,
-                                              support_point,
-                                              projection,
-                                              2,
-                                              order,
-                                              distance_ratio),
-                support_point,
-                neumann.data(),
-                nullptr,
-                laplace_sum ? &laplace : nullptr);
-            });
+      adapt(
+        quasi_singular_neumann_quadrature_order,
+        statistics.adaptive_unconverged_quasi_neumann,
+        statistics.adaptive_unconverged_quasi_dirichlet,
+        [&](const unsigned int order,
+            Vector<double>    &neumann,
+            Vector<double> &,
+            double &laplace) {
+          collocation_panels.integrate(
+            cell,
+            get_quasi_singular_quadrature(
+              position, support_point, projection, 2, order, distance_ratio),
+            support_point,
+            neumann.data(),
+            nullptr,
+            laplace_sum ? &laplace : nullptr);
+        });
       ++statistics.adaptive_quasi_neumann_interactions;
-      adapt(quasi_singular_dirichlet_quadrature_order,
-            statistics.adaptive_unconverged_quasi_neumann,
-            statistics.adaptive_unconverged_quasi_dirichlet,
-            [&](const unsigned int order,
-                Vector<double> &,
-                Vector<double> &dirichlet,
-                double &) {
-              collocation_panels.integrate(
-                cell,
-                get_quasi_singular_quadrature(position,
-                                              support_point,
-                                              projection,
-                                              1,
-                                              order,
-                                              distance_ratio),
-                support_point,
-                nullptr,
-                dirichlet.data(),
-                nullptr);
-            });
+      adapt(
+        quasi_singular_dirichlet_quadrature_order,
+        statistics.adaptive_unconverged_quasi_neumann,
+        statistics.adaptive_unconverged_quasi_dirichlet,
+        [&](const unsigned int order,
+            Vector<double> &,
+            Vector<double> &dirichlet,
+            double &) {
+          collocation_panels.integrate(
+            cell,
+            get_quasi_singular_quadrature(
+              position, support_point, projection, 1, order, distance_ratio),
+            support_point,
+            nullptr,
+            dirichlet.data(),
+            nullptr);
+        });
       ++statistics.adaptive_quasi_dirichlet_interactions;
     }
   if (laplace_neumann_sum != nullptr && !laplace_sum)
@@ -6138,7 +6131,7 @@ BEMProblem<dim>::assemble_fmm_preconditioner_complex()
   if (near_field_preconditioner.is_initialized() && !changed)
     return;
 
-  const ComplexSystemColumns           column(dirichlet_nodes,
+  const ComplexSystemColumns            column(dirichlet_nodes,
                                     robin_nodes,
                                     robin_matrix_diagonal,
                                     robin_matrix_diagonal_imag);
@@ -6191,9 +6184,8 @@ BEMProblem<dim>::factorize_complex_system()
   // The components of the potential share the integral matrices, and often
   // the rest of the matrix as well.
   const std::vector<double> data = complex_system_data();
-  const bool changed =
-    Utilities::MPI::max((data != dense_lu_data) ? 1u : 0u, mpi_communicator) >
-    0;
+  const bool changed = Utilities::MPI::max((data != dense_lu_data) ? 1u : 0u,
+                                           mpi_communicator) > 0;
   if (dense_lu.is_factorized() && !changed)
     {
       pcout << "Dense LU: the factors of the previous solve" << std::endl;
@@ -6229,8 +6221,8 @@ BEMProblem<dim>::factorize_complex_system()
           return;
         }
 
-      std::array<double *, 4> values  = {};
-      int                    *indices = nullptr;
+      std::array<double *, 4> values    = {};
+      int                    *indices   = nullptr;
       int                     n_entries = 0;
       for (unsigned int m = 0; m < matrices.size(); ++m)
         {
@@ -6238,8 +6230,7 @@ BEMProblem<dim>::factorize_complex_system()
           int                     n_row_entries = 0;
           int                    *row_indices   = nullptr;
           const int               ierr =
-            matrix.ExtractMyRowView(matrix.LRID(
-                                      static_cast<long long int>(i)),
+            matrix.ExtractMyRowView(matrix.LRID(static_cast<long long int>(i)),
                                     n_row_entries,
                                     values[m],
                                     row_indices);

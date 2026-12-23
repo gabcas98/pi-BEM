@@ -294,11 +294,10 @@ public:
 
   /// The matrices of assemble_system() through collocation_panels.
   void
-  assemble_collocation_panels(
-    const std::vector<types::global_dof_index> &rows,
-    const std::vector<Point<dim>>              &support_points,
-    std::vector<double>                        &laplace_row_sums,
-    CollocationRuleStatistics                  &statistics);
+  assemble_collocation_panels(const std::vector<types::global_dof_index> &rows,
+                              const std::vector<Point<dim>> &support_points,
+                              std::vector<double>           &laplace_row_sums,
+                              CollocationRuleStatistics     &statistics);
 
   /// This function compute a very specific case, a double node that has a
   /// dirichlet-dirichlet condition. In this case there is a constraint for

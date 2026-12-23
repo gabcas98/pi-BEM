@@ -31,12 +31,12 @@ namespace
   // The rows through FEValues: the double and the single layer, the real
   // parts and then the imaginary ones, and the Laplace double layer of one.
   std::array<Vector<double>, 4>
-  reference_rows(const Mapping<2, 3>                            &mapping,
-                 const DoFHandler<2, 3>::active_cell_iterator   &cell,
-                 const Quadrature<2>                            &quadrature,
-                 const Kernel                                    kernel,
-                 const Point<3>                                 &x,
-                 double                                         &laplace_sum)
+  reference_rows(const Mapping<2, 3>                          &mapping,
+                 const DoFHandler<2, 3>::active_cell_iterator &cell,
+                 const Quadrature<2>                          &quadrature,
+                 const Kernel                                  kernel,
+                 const Point<3>                               &x,
+                 double                                       &laplace_sum)
   {
     FEValues<2, 3> values(mapping,
                           cell->get_dof_handler().get_fe(),
@@ -130,12 +130,8 @@ main()
                                      const Point<3>      &x) {
                 Vector<double> double_row(n), single_row(n), alone(n);
                 double         sum = 0., reference_sum;
-                panels.integrate(c,
-                                 quadrature,
-                                 x,
-                                 double_row.data(),
-                                 single_row.data(),
-                                 &sum);
+                panels.integrate(
+                  c, quadrature, x, double_row.data(), single_row.data(), &sum);
                 const auto reference = reference_rows(
                   mapping, cell, quadrature, kernel, x, reference_sum);
                 maximum = std::max({maximum,
@@ -145,8 +141,7 @@ main()
                 // The single layer without the double one.
                 panels.integrate(
                   c, quadrature, x, nullptr, alone.data(), nullptr);
-                maximum =
-                  std::max(maximum, difference(alone, reference[1]));
+                maximum = std::max(maximum, difference(alone, reference[1]));
                 if (kernel == Kernel::helmholtz)
                   {
                     CollocationPanels::Rule rule;
@@ -160,10 +155,9 @@ main()
                                               x,
                                               double_row.data(),
                                               single_row.data());
-                    maximum =
-                      std::max({maximum,
-                                difference(double_row, reference[2]),
-                                difference(single_row, reference[3])});
+                    maximum = std::max({maximum,
+                                        difference(double_row, reference[2]),
+                                        difference(single_row, reference[3])});
                   }
               };
               // A far point, more points than integrate() takes at a time,
@@ -175,15 +169,15 @@ main()
 
               // The closest point of a target off the cell.
               const Point<3> target =
-                cell->center() + 0.3 * (support_points[dofs[1]] -
-                                        Point<3>(0.1, -0.2, 0.3));
+                cell->center() +
+                0.3 * (support_points[dofs[1]] - Point<3>(0.1, -0.2, 0.3));
               const auto [reference, distance] =
                 panels.closest_point(c, target);
-              AssertThrow(
-                std::abs(distance - target.distance(
-                                      mapping.transform_unit_to_real_cell(
-                                        cell, reference))) < 1e-12,
-                ExcInternalError());
+              AssertThrow(std::abs(
+                            distance -
+                            target.distance(mapping.transform_unit_to_real_cell(
+                              cell, reference))) < 1e-12,
+                          ExcInternalError());
               for (const auto &p : samples.get_points())
                 AssertThrow(distance <=
                               target.distance(
@@ -201,14 +195,10 @@ main()
       // The map of the library is not of this degree: not available.
       CollocationPanels panels;
       if (degree > 1)
-        AssertThrow(!panels.reinit(dof_handler,
-                                   mapping,
-                                   degree - 1,
-                                   Kernel::laplace,
-                                   0.),
-                    ExcInternalError());
-      AssertThrow(!panels.reinit(
-                    dof_handler, mapping, 0, Kernel::laplace, 0.),
+        AssertThrow(
+          !panels.reinit(dof_handler, mapping, degree - 1, Kernel::laplace, 0.),
+          ExcInternalError());
+      AssertThrow(!panels.reinit(dof_handler, mapping, 0, Kernel::laplace, 0.),
                   ExcInternalError());
       AssertThrow(!panels.is_available(), ExcInternalError());
     }

@@ -42,7 +42,7 @@ QuasiSingularKernelIntegral<dim>::find_closest_reference_cell_point(
       },
       [&](const Point<2> &reference,
           Point<3>       &real_point,
-          Tensor<1, 3>  (&tangents)[2]) {
+          Tensor<1, 3>(&tangents)[2]) {
         const Quadrature<2> point_quadrature(std::vector<Point<2>>{reference});
         FEValues<2, 3>      point_values(mapping,
                                     fe,

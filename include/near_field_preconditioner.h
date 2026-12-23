@@ -15,14 +15,19 @@
 #ifndef near_field_preconditioner_h
 #define near_field_preconditioner_h
 
+#include <deal.II/base/config.h>
+
 #include <deal.II/base/index_set.h>
 
 #include <deal.II/lac/trilinos_parallel_block_vector.h>
 
+// Recent versions of Trilinos warn that these packages are deprecated.
+DEAL_II_DISABLE_EXTRA_DIAGNOSTICS
 #include <Epetra_CrsMatrix.h>
 #include <Epetra_Map.h>
 #include <Epetra_Vector.h>
 #include <Ifpack_Preconditioner.h>
+DEAL_II_ENABLE_EXTRA_DIAGNOSTICS
 
 #include <complex>
 #include <functional>

@@ -17,10 +17,12 @@
 #include <deal.II/base/exceptions.h>
 #include <deal.II/base/mpi.h>
 
+DEAL_II_DISABLE_EXTRA_DIAGNOSTICS
 #include <Epetra_MpiComm.h>
 #include <Ifpack_AdditiveSchwarz.h>
 #include <Ifpack_Amesos.h>
 #include <Teuchos_ParameterList.hpp>
+DEAL_II_ENABLE_EXTRA_DIAGNOSTICS
 
 #include <algorithm>
 #include <cmath>
@@ -51,11 +53,8 @@ NearFieldPreconditioner::initialize(const IndexSet    &owned_rows,
       own.push_back(2 * static_cast<long long>(i));
       own.push_back(2 * static_cast<long long>(i) + 1);
     }
-  map    = std::make_unique<Epetra_Map>(-1LL,
-                                     static_cast<int>(own.size()),
-                                     own.data(),
-                                     0LL,
-                                     communicator);
+  map = std::make_unique<Epetra_Map>(
+    -1LL, static_cast<int>(own.size()), own.data(), 0LL, communicator);
   matrix = std::make_unique<Epetra_CrsMatrix>(Copy, *map, 0);
 
   std::vector<types::global_dof_index> columns;

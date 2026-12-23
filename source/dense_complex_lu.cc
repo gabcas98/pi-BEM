@@ -264,7 +264,7 @@ DenseComplexLU::reinit(const types::global_dof_index size)
   if (blacs_system_context < 0)
     {
       // The first processes of the communicator, row by row.
-      n_process_rows = static_cast<int>(std::sqrt(n_mpi_processes + 0.5));
+      n_process_rows       = static_cast<int>(std::sqrt(n_mpi_processes + 0.5));
       n_process_columns    = n_mpi_processes / n_process_rows;
       blacs_system_context = Csys2blacs_handle(mpi_communicator);
       blacs_context        = blacs_system_context;
@@ -376,10 +376,8 @@ DenseComplexLU::factorize(const IndexSet    &owned_rows,
 
   const std::vector<types::global_dof_index> rows =
     owned_rows.get_index_vector();
-  const std::size_t batch_rows =
-    std::max<std::size_t>(1,
-                          batch_bytes / (sizeof(std::complex<number>) *
-                                         std::max(n, 1)));
+  const std::size_t batch_rows = std::max<std::size_t>(
+    1, batch_bytes / (sizeof(std::complex<number>) * std::max(n, 1)));
   const std::size_t n_batches =
     Utilities::MPI::max((rows.size() + batch_rows - 1) / batch_rows,
                         mpi_communicator);
@@ -388,7 +386,7 @@ DenseComplexLU::factorize(const IndexSet    &owned_rows,
   std::vector<std::vector<int>>                  row_indices(n_process_rows);
   std::vector<std::vector<std::complex<number>>> to_send(n_mpi_processes);
   std::vector<std::complex<number>>              send_buffer, receive_buffer;
-  std::vector<int> send_rows, receive_rows;
+  std::vector<int>                               send_rows, receive_rows;
   std::vector<int> send_counts(n_mpi_processes), send_offsets(n_mpi_processes),
     receive_counts(n_mpi_processes), receive_offsets(n_mpi_processes),
     send_row_counts(n_mpi_processes), send_row_offsets(n_mpi_processes),
@@ -401,8 +399,8 @@ DenseComplexLU::factorize(const IndexSet    &owned_rows,
         begin[p] = sum;
         sum += counts[p];
       }
-    AssertThrow(sum <= static_cast<std::size_t>(
-                         std::numeric_limits<int>::max()),
+    AssertThrow(sum <=
+                  static_cast<std::size_t>(std::numeric_limits<int>::max()),
                 ExcMessage("Too many entries in a message."));
     return sum;
   };
@@ -488,8 +486,8 @@ DenseComplexLU::factorize(const IndexSet    &owned_rows,
       for (std::size_t r = 0; r < receive_rows.size(); ++r)
         {
           const int i = receive_rows[r];
-          const int l = i / block_size / n_process_rows * block_size +
-                        i % block_size;
+          const int l =
+            i / block_size / n_process_rows * block_size + i % block_size;
           for (int m = 0; m < n_local_columns; ++m)
             factors.matrix[l + static_cast<std::size_t>(m) * n_local_rows] =
               receive_buffer[r * n_local_columns + m];
@@ -555,8 +553,7 @@ DenseComplexLU::vmult(TrilinosWrappers::MPI::BlockVector       &dst,
 {
   Assert(factorized, ExcNotInitialized());
   AssertDimension(src.n_blocks(), 2);
-  AssertDimension(src.block(0).size(),
-                  static_cast<types::global_dof_index>(n));
+  AssertDimension(src.block(0).size(), static_cast<types::global_dof_index>(n));
 
   // The vectors are small beside the matrix: every process gets them whole.
   std::vector<std::complex<double>> values(n);
@@ -604,10 +601,10 @@ DenseComplexLU::vmult(TrilinosWrappers::MPI::BlockVector       &dst,
 double
 DenseComplexLU::memory_consumption() const
 {
-  return Utilities::MPI::sum(
-    static_cast<double>(factors_single.matrix.size()) *
-        sizeof(std::complex<float>) +
-      static_cast<double>(factors_double.matrix.size()) *
-        sizeof(std::complex<double>),
-    mpi_communicator);
+  return Utilities::MPI::sum(static_cast<double>(factors_single.matrix.size()) *
+                                 sizeof(std::complex<float>) +
+                               static_cast<double>(
+                                 factors_double.matrix.size()) *
+                                 sizeof(std::complex<double>),
+                             mpi_communicator);
 }
