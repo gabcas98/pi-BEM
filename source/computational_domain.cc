@@ -1909,13 +1909,6 @@ ComputationalDomain<dim>::refine_and_resize_by_level(
             << ", mean cell quality " << quality.mean_before << " -> "
             << quality.mean_after << std::endl;
     }
-
-  if (CheckedArclengthProjectionLineManifold::n_corrected() > 0)
-    pcout << "CAD curves: "
-          << CheckedArclengthProjectionLineManifold::n_corrected()
-          << " new points of the arclength projection on the wrong branch, "
-             "replaced by the closest point of the curve"
-          << std::endl;
 }
 
 template <int dim>
@@ -1930,6 +1923,19 @@ ComputationalDomain<dim>::refine_and_resize_wrapup()
   std::ofstream logfile0(filename0.c_str());
   GridOut       grid_out0;
   grid_out0.write_ucd(tria, logfile0);
+
+  if (CheckedArclengthProjectionLineManifold::n_corrected() > 0)
+    pcout << "CAD curves: "
+          << CheckedArclengthProjectionLineManifold::n_corrected()
+          << " new points of the arclength projection on the wrong branch, "
+             "replaced by the closest point of the curve"
+          << std::endl;
+  if (CachedNormalToMeshProjectionManifold::n_corrected() > 0)
+    pcout << "CAD surfaces: "
+          << CachedNormalToMeshProjectionManifold::n_corrected()
+          << " new points whose projection missed the surface, replaced by "
+             "its closest point"
+          << std::endl;
 }
 
 // @sect4{ComputationalDomain::refine_and_resize}

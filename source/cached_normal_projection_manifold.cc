@@ -16,14 +16,23 @@
 
 #include <deal.II/opencascade/utilities.h>
 
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Lin.hxx>
 #include <gp_Pnt.hxx>
 
+#include <algorithm>
+#include <atomic>
 #include <cstring>
 
 DEAL_II_NAMESPACE_OPEN
+
+namespace
+{
+  std::atomic<unsigned int> corrected_projections{0};
+}
 
 CachedNormalToMeshProjectionManifold::CachedNormalToMeshProjectionManifold(
   const TopoDS_Shape &shape,
@@ -164,7 +173,37 @@ CachedNormalToMeshProjectionManifold::project_to_manifold(
                             intersector->Pnt(i + 1).Z());
         }
     }
-  return result;
+
+  // Next to the rim of the shape, on a thin keel for example, the line can
+  // miss it, and the library then returns the origin, or it can meet a part
+  // of the shape far away. An intersection close to the candidate is right;
+  // any other must not be much farther than the closest point.
+  double scale = 0.;
+  for (unsigned int i = 0; i < p.size(); ++i)
+    for (unsigned int j = i + 1; j < p.size(); ++j)
+      scale = std::max(scale, p[i].distance(p[j]));
+  if (minimum <= 0.05 * scale)
+    return result;
+  // Of the trimmed shape: OpenCASCADE::closest_point() projects onto the
+  // whole surfaces of the faces, also beyond their edges.
+  const BRepExtrema_DistShapeShape distance(
+    BRepBuilderAPI_MakeVertex(P0).Vertex(), shape);
+  AssertThrow(distance.IsDone() && distance.NbSolution() > 0,
+              ExcMessage("Could not find the closest point."));
+  const gp_Pnt   foot = distance.PointOnShape2(1);
+  const Point<3> closest(foot.X(), foot.Y(), foot.Z());
+  if (minimum <= 0.05 * scale + 2. * closest.distance(candidate))
+    return result;
+  ++corrected_projections;
+  return closest;
+}
+
+
+
+unsigned int
+CachedNormalToMeshProjectionManifold::n_corrected()
+{
+  return corrected_projections;
 }
 
 DEAL_II_NAMESPACE_CLOSE

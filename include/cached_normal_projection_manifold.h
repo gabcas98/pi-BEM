@@ -35,7 +35,9 @@ DEAL_II_NAMESPACE_OPEN
  * and the normals of the shape at the vertices, which the midpoint of every
  * line needs at its two ends, are kept for the vertices met before. The
  * global refinement of a mesh on CAD surfaces spends most of its time
- * there.
+ * there. Where the line of the projection misses the shape, or meets it far
+ * from the candidate, the new point is the closest point of the shape; the
+ * library returns the origin in the first case.
  */
 class CachedNormalToMeshProjectionManifold
   : public OpenCASCADE::NormalToMeshProjectionManifold<2, 3>
@@ -50,6 +52,11 @@ public:
   virtual Point<3>
   project_to_manifold(const ArrayView<const Point<3>> &surrounding_points,
                       const Point<3> &candidate) const override;
+
+  /// The number of new points replaced so far by the closest point, by all
+  /// manifolds of this class in the process.
+  static unsigned int
+  n_corrected();
 
 private:
   /// The normal of the shape at its closest point to the given one.
