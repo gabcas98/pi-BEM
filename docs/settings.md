@@ -171,6 +171,9 @@ set Galerkin relaxed opening criterion = 0.6
 `FMA Truncation Order`, `Galerkin opening criterion` and `Galerkin maximum
 points per leaf` also set the collocation FMM (`CollocationFMMOperator`),
 despite their names; the other entries belong to the mixed Galerkin problem.
+For complex collocation problems at `p = 2` and more, `Preconditioner =
+TwoLevel` in `BEMProblem<3>` takes fewer steps and less memory than the
+default ([complex-robin.md](complex-robin.md#two-level-preconditioner)).
 
 The order grows with the mesh unless `FMA truncation order from the mesh =
 false`: `FMA Truncation Order` is then the smallest order, and the solver

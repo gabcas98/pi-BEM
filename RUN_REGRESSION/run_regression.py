@@ -272,6 +272,11 @@ CASES = {
     # the multipole method takes the imaginary part (33 steps, 641 without).
     'free_surface_fma': ('sphere_free_surface.prm', {},
                          ['robin_residual', 'steps']),
+    # The same with the two-level preconditioner: the same error in fewer
+    # steps, 21 against 48 on 8 processes.
+    'free_surface_two_level_fma': ('sphere_free_surface.prm',
+                                   {'Preconditioner': 'TwoLevel'},
+                                   ['robin_residual', 'steps']),
     # The screened kernel in the collocation problem with Dirichlet and Robin
     # parts, with the matrices and with the multipole method, whose near
     # field takes the rules of the matrices.

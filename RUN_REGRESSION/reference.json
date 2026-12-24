@@ -103,6 +103,10 @@
   "robin_residual": "2.12866e-05",
   "steps": "48"
  },
+ "free_surface_two_level_fma": {
+  "robin_residual": "2.12866e-05",
+  "steps": "21"
+ },
  "helmholtz_collocation_robin": {
   "flux": "0.158263",
   "gradient": "0.0883492",

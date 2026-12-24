@@ -473,9 +473,66 @@ steps hardly grow with the mesh (up to 94 for 2974 unknowns and 99 for 6550, on
 number of processes (up to 125 on 1 and 425 on 3 at Ka = 15), and
 `Linear solver = LU` is the better choice there.
 
+The near corrections and the near band are sparse rows of the operator itself,
+not Trilinos matrices: 20 bytes for every entry. The band is two to three times
+larger than the corrections and is kept only for the preconditioners built on
+it, not for `TwoLevel`. The log prints the memory of both on the line of the
+collocation FMM.
+
 The FMA of upstream (`BEMFMA` with its `_tbb` and
 `_omp` backends, `MultipoleExpansion`, `LocalExpansion`) has been removed;
 `BEMFMA` now only holds the parameters.
+
+### Two-level preconditioner
+
+```text
+subsection BEMProblem<3>
+  set Solution method           = FMA
+  set Preconditioner            = TwoLevel
+  set Two-level Robin threshold = 2
+  set Dense LU precision        = single   # or double
+end
+```
+
+`TwoLevelPreconditioner` is for complex problems with elements of degree 2 and
+more. The system on the nodes at the vertices of the cells, with the other
+nodes interpolated from them, is a dense matrix that `DenseComplexLU`
+factorizes; the difference between the residual and its interpolation takes the
+inverse of the diagonal. The vertices are a quarter of the nodes at degree 2
+and a ninth at degree 3. These nodes are coarse as well:
+
+- all those of the cells where `|a/b|`, from the Robin coefficients, times the
+  diameter of the cell exceeds `Two-level Robin threshold`. On a free surface
+  in deep water `|a/b|` is the wavenumber, so that these are the cells not much
+  smaller than the wave. A lower threshold takes fewer steps and more memory;
+  4 instead of 2 keeps the coarse matrix small on large meshes;
+- the constrained nodes and those in their constraints;
+- those of the cells with both Dirichlet and other nodes.
+
+The log prints the number of coarse unknowns, the memory and the time of the
+factors, which are kept for the components with the same coefficients and
+constraints. The solver is the flexible GMRES, as with the dense LU.
+
+The steps do not depend on the number of processes, as those with the near band
+do, whose blocks are those of the processes. On the radiation and diffraction
+problems of a floating ship at degree 3, 15 421 unknowns, 7 complex potentials
+on 10 processes, with a tolerance of 1e-5:
+
+| Solver | Steps | Time | Peak memory |
+|---|---|---|---|
+| `Linear solver = LU` | 1–3 | 63 s | 10.4 GB |
+| `FMA`, `Preconditioner = TwoLevel` | 21–34 | 64 s | 4.0 GB |
+| `FMA`, default preconditioner | 184–208 | 363 s | 8.4 GB |
+
+The added mass and the damping of the two-level run are those of the LU up to
+0.003%. On the same problems of a hemisphere, 23 518 unknowns, the LU takes
+131 s and about 23 GB, the two-level preconditioner 44 s and 2.9 GB.
+
+At degree 1 every node is at a vertex and the coarse matrix is that of the
+whole system: `Linear solver = LU` is simpler. The preconditioner stops with a
+message on real problems, without ScaLAPACK, with elements that have no nodes
+at the vertices, and with Neumann conditions on the whole surface, where the
+matrix is singular.
 
 ### Dense LU factorization of the complex system
 

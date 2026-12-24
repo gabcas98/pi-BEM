@@ -131,6 +131,7 @@
 #include "../include/near_field_preconditioner.h"
 #include "../include/projected_mapping.h"
 #include "../include/projected_quadrature.h"
+#include "../include/two_level_preconditioner.h"
 
 using namespace dealii;
 
@@ -504,6 +505,15 @@ public:
   /// factorize_complex_system(). Collective.
   void
   assemble_fmm_preconditioner_complex();
+
+  /// Preconditioner = TwoLevel, for the complex collocation system through
+  /// the FMM: the dense LU of the system on the vertices of the cells, with
+  /// the interpolation and the diagonal for the other nodes. All nodes are
+  /// coarse where the Robin coefficient is large on the cell (Two-level
+  /// Robin threshold), and so are the constrained ones. Kept as the factors
+  /// of factorize_complex_system(). Collective.
+  void
+  assemble_two_level_preconditioner();
 
   /// What the complex collocation matrix takes from the own rows besides the
   /// integral matrices: the types of the nodes, the Robin coefficients and
@@ -1252,10 +1262,12 @@ public:
   bool                dense_lu_single_precision;
   std::vector<double> dense_lu_data;
 
-  /// The near field of the complex system through the FMM, and the data it
-  /// was built with, as dense_lu_data.
+  /// The preconditioners of the complex system through the FMM, of which one
+  /// is in use, and the data it was built with, as dense_lu_data.
   NearFieldPreconditioner near_field_preconditioner;
-  std::vector<double>     near_field_data;
+  TwoLevelPreconditioner  two_level_preconditioner;
+  double                  two_level_robin_threshold;
+  std::vector<double>     fmm_preconditioner_data;
 
   /// The band of the collocation system on the near field of the FMM, for
   /// its preconditioner.
