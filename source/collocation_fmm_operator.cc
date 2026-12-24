@@ -20,15 +20,15 @@
 
 #include <deal.II/fe/fe_values.h>
 
-#include <deal.II/lac/trilinos_sparsity_pattern.h>
-
 #include <deal.II/numerics/rtree.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <complex>
-#include <map>
+#include <limits>
+#include <numeric>
 #include <ostream>
 #include <string>
 
@@ -43,6 +43,10 @@ namespace
   }
 
   constexpr double inverse_4pi = 1. / (4. * numbers::PI);
+
+  /// The square of the distance below which LaplaceFMM takes two points as
+  /// the same, and leaves out the pair.
+  constexpr double same_point = 1e-36;
 } // namespace
 
 
@@ -54,6 +58,96 @@ CollocationFMMOperator::CollocationFMMOperator(const MPI_Comm comm)
 
 
 
+CollocationFMMOperator::NearRow
+CollocationFMMOperator::NearRows::row(const std::size_t r) const
+{
+  const Block       &block = blocks[r / rows_per_block];
+  const std::size_t  begin = block.starts[r % rows_per_block];
+  const unsigned int size  = block.starts[r % rows_per_block + 1] - begin;
+  return {{block.columns.data() + begin, size},
+          {block.neumann.data() + begin, size},
+          {block.dirichlet.data() + begin, size}};
+}
+
+
+
+std::size_t
+CollocationFMMOperator::NearRows::memory_consumption() const
+{
+  std::size_t bytes = blocks.capacity() * sizeof(Block);
+  for (const Block &block : blocks)
+    bytes +=
+      block.starts.capacity() * sizeof(std::size_t) +
+      block.columns.capacity() * sizeof(unsigned int) +
+      (block.neumann.capacity() + block.dirichlet.capacity()) * sizeof(double);
+  return bytes;
+}
+
+
+
+double
+CollocationFMMOperator::add_point_rows(const unsigned int cell,
+                                       const Point<3>    &x,
+                                       double            *neumann,
+                                       double            *dirichlet,
+                                       double            *neumann_imag,
+                                       double            *dirichlet_imag) const
+{
+  const unsigned int dpc         = shape.n();
+  double             laplace_sum = 0;
+  for (unsigned int q = 0; q < n_q_points; ++q)
+    {
+      const std::size_t  p  = static_cast<std::size_t>(cell) * n_q_points + q;
+      const Tensor<1, 3> R  = points[p] - x;
+      const double       r2 = R.norm_square();
+      if (r2 <= same_point)
+        continue;
+      const double r = std::sqrt(r2);
+      // The Laplace kernel 1 / (4 pi r) and its gradient -R / (4 pi r^3),
+      // times f(r) and E(r) for the others: f = exp(-kappa r), E = (1 +
+      // kappa r) f; exp(i k r) has the real part f = cos(k r), E = cos(k r)
+      // + k r sin(k r), and the imaginary part sin(k r), sin(k r) - k r
+      // cos(k r).
+      double single = inverse_4pi / r * JxW[p];
+      double dipole = -inverse_4pi * (R * normals[p]) / (r2 * r) * JxW[p];
+      laplace_sum += dipole * shape_sums[q];
+      const double *values = &shape(q, 0);
+      if (wavenumber > 0.)
+        {
+          const double kr = wavenumber * r;
+          const double c = std::cos(kr), s = std::sin(kr);
+          if (neumann_imag != nullptr)
+            {
+              const double single_imag = single * s;
+              const double dipole_imag = dipole * (s - kr * c);
+#pragma omp simd
+              for (unsigned int j = 0; j < dpc; ++j)
+                {
+                  neumann_imag[j] += dipole_imag * values[j];
+                  dirichlet_imag[j] += single_imag * values[j];
+                }
+            }
+          single *= c;
+          dipole *= c + kr * s;
+        }
+      else if (kappa > 0.)
+        {
+          const double f = std::exp(-kappa * r);
+          single *= f;
+          dipole *= (1. + kappa * r) * f;
+        }
+#pragma omp simd
+      for (unsigned int j = 0; j < dpc; ++j)
+        {
+          neumann[j] += dipole * values[j];
+          dirichlet[j] += single * values[j];
+        }
+    }
+  return laplace_sum;
+}
+
+
+
 void
 CollocationFMMOperator::reinit(const DoFHandler<2, 3>           &dh,
                                const Mapping<2, 3>              &mapping,
@@ -62,12 +156,18 @@ CollocationFMMOperator::reinit(const DoFHandler<2, 3>           &dh,
                                const IndexSet                   &owned,
                                const double                      near_ratio,
                                const RowIntegrator              &rows,
-                               const LaplaceFMM::AdditionalData &fmm_data)
+                               const LaplaceFMM::AdditionalData &fmm_data,
+                               const bool                        keep_band)
 {
   const FiniteElement<2, 3> &fe  = dh.get_fe();
   const unsigned int         dpc = fe.dofs_per_cell;
   n_dofs                         = dh.n_dofs();
+  own_dofs                       = owned;
+  kappa                          = fmm_data.kappa;
+  wavenumber                     = fmm_data.wavenumber;
   AssertDimension(support_points.size(), n_dofs);
+  AssertThrow(n_dofs <= std::numeric_limits<unsigned int>::max(),
+              ExcMessage("The near field takes 32-bit indices."));
 
   // Geometry at the points of the regular rule of every cell.
   auto                      start = std::chrono::steady_clock::now();
@@ -81,12 +181,12 @@ CollocationFMMOperator::reinit(const DoFHandler<2, 3>           &dh,
     }
   n_q_points = quadrature.size();
   shape.reinit(n_q_points, dpc);
-  std::vector<double> shape_sum(n_q_points, 0.);
+  shape_sums.assign(n_q_points, 0.);
   for (unsigned int q = 0; q < n_q_points; ++q)
     for (unsigned int j = 0; j < dpc; ++j)
       {
         shape(q, j) = fe.shape_value(j, quadrature.point(q));
-        shape_sum[q] += shape(q, j);
+        shape_sums[q] += shape(q, j);
       }
   FEValues<2, 3> values(mapping,
                         fe,
@@ -94,7 +194,7 @@ CollocationFMMOperator::reinit(const DoFHandler<2, 3>           &dh,
                         update_quadrature_points | update_normal_vectors |
                           update_JxW_values);
   n_sources = cells.size() * n_q_points;
-  std::vector<Point<3>> points(n_sources + n_dofs);
+  points.resize(n_sources + n_dofs);
   JxW.resize(n_sources);
   normals.resize(n_sources);
   for (unsigned int c = 0; c < cells.size(); ++c)
@@ -121,7 +221,7 @@ CollocationFMMOperator::reinit(const DoFHandler<2, 3>           &dh,
   // dipoles at all points, as vmult() takes phi = 1, set up and freed
   // before that of the kernel so that the two are not held at once; the
   // corrections of the near pairs are added below.
-  const bool laplace_sums = fmm_data.kappa > 0. || fmm_data.wavenumber > 0.;
+  const bool laplace_sums = kappa > 0. || wavenumber > 0.;
   laplace_row_sums.clear();
   setup_jump = 0;
   if (laplace_sums)
@@ -139,7 +239,7 @@ CollocationFMMOperator::reinit(const DoFHandler<2, 3>           &dh,
       dipoles[0].assign(n_sources + n_dofs, Tensor<1, 3>());
       for (unsigned int p = 0; p < n_sources; ++p)
         dipoles[0][p] =
-          inverse_4pi * JxW[p] * shape_sum[p % n_q_points] * normals[p];
+          inverse_4pi * JxW[p] * shape_sums[p % n_q_points] * normals[p];
       laplace.evaluate_combined_sets(charges, dipoles, potentials);
       for (const auto i : owned)
         laplace_row_sums(i) = potentials[0][n_sources + i];
@@ -165,132 +265,143 @@ CollocationFMMOperator::reinit(const DoFHandler<2, 3>           &dh,
     }
   const auto tree = pack_rtree(boxes);
 
-  // Each row: the band entries of N and D, and their corrections.
+  // The rows of a block at a time, first in arrays that grow and are used
+  // again, then copied at their size.
   const std::vector<types::global_dof_index> own_rows(owned.begin(),
                                                       owned.end());
-  std::vector<std::map<types::global_dof_index, std::array<double, 4>>> entries(
-    own_rows.size());
-  std::vector<unsigned long> row_pairs(own_rows.size(), 0),
-    row_corrections(own_rows.size(), 0);
-  const double kappa = fmm_data.kappa;
-  const double k     = fmm_data.wavenumber;
-  wavenumber         = k;
+  constexpr unsigned int rows_per_block = NearRows::rows_per_block;
+  const std::size_t      n_blocks =
+    (own_rows.size() + rows_per_block - 1) / rows_per_block;
+  corrections = NearRows();
+  band        = NearRows();
+  has_band    = keep_band;
+  corrections.blocks.resize(n_blocks);
+  if (keep_band)
+    band.blocks.resize(n_blocks);
+  diagonal_n.assign(own_rows.size(), 0.);
+  diagonal_d.assign(own_rows.size(), 0.);
+  std::vector<unsigned long> block_pairs(n_blocks, 0),
+    block_corrections(n_blocks, 0);
   // The corrections of the near pairs of the row sums of the Laplace
   // kernel.
   std::vector<double> laplace_corrections(laplace_sums ? own_rows.size() : 0,
                                           0.);
   const auto integrate = [&](const std::size_t begin, const std::size_t end) {
-    Vector<double> exact_n(dpc), exact_d(dpc), point_n(dpc), point_d(dpc);
+    Vector<double>      exact_n(dpc), exact_d(dpc);
+    std::vector<double> point_n(dpc), point_d(dpc);
     std::vector<std::pair<BoundingBox<3>, unsigned int>> hits;
-    for (std::size_t r = begin; r < end; ++r)
+    // The columns of a row, whether they have a correction, and the four
+    // entries: N and D of the band, N and D of the corrections.
+    std::vector<unsigned int>          columns;
+    std::vector<bool>                  corrected;
+    std::vector<std::array<double, 4>> entries;
+    NearRows::Block                    block, band_block;
+    for (std::size_t b = begin; b < end; ++b)
       {
-        const types::global_dof_index i = own_rows[r];
-        const Point<3>               &x = support_points[i];
-        hits.clear();
-        tree.query(boost::geometry::index::intersects(
-                     BoundingBox<3>(std::make_pair(x, x))),
-                   std::back_inserter(hits));
-        for (const auto &hit : hits)
+        for (NearRows::Block *rows_of : {&block, &band_block})
           {
-            const unsigned int c           = hit.second;
-            double             laplace_sum = 0;
-            const bool         near =
-              rows(cells[c], cell_dofs[c], i, exact_n, exact_d, laplace_sum);
-            // The regular rule, as the multipole method sums it: the kernel
-            // of the dense assembly, without a point at the support point.
-            point_n                  = 0;
-            point_d                  = 0;
-            double     laplace_point = 0;
-            const bool laplace_pair  = laplace_sums && near;
-            for (unsigned int q = 0; q < n_q_points; ++q)
+            rows_of->starts.assign(1, 0);
+            rows_of->columns.clear();
+            rows_of->neumann.clear();
+            rows_of->dirichlet.clear();
+          }
+        for (std::size_t r = b * rows_per_block;
+             r < std::min((b + 1) * rows_per_block, own_rows.size());
+             ++r)
+          {
+            const types::global_dof_index i = own_rows[r];
+            const Point<3>               &x = support_points[i];
+            hits.clear();
+            tree.query(boost::geometry::index::intersects(
+                         BoundingBox<3>(std::make_pair(x, x))),
+                       std::back_inserter(hits));
+            columns.clear();
+            for (const auto &hit : hits)
+              columns.insert(columns.end(),
+                             cell_dofs[hit.second].begin(),
+                             cell_dofs[hit.second].end());
+            std::sort(columns.begin(), columns.end());
+            columns.erase(std::unique(columns.begin(), columns.end()),
+                          columns.end());
+            corrected.assign(columns.size(), false);
+            entries.assign(columns.size(), std::array<double, 4>());
+            for (const auto &hit : hits)
               {
-                const unsigned int p = c * n_q_points + q;
-                const Tensor<1, 3> R = points[p] - x;
-                const double       r = R.norm();
-                if (r == 0.)
+                const unsigned int c           = hit.second;
+                double             laplace_sum = 0;
+                const bool         near        = rows(
+                  cells[c], cell_dofs[c], i, exact_n, exact_d, laplace_sum);
+                ++block_pairs[b];
+                block_corrections[b] += near;
+                if (!near && !keep_band)
                   continue;
-                // f(r) / (4 pi r) and its gradient E(r) R / (4 pi r^3):
-                // f = exp(-kappa r), E = (1 + kappa r) f; the Helmholtz
-                // kernel exp(i k r) has the real part f = cos(k r), E =
-                // cos(k r) + k r sin(k r), and the dense assembly
-                // integrates its imaginary part with this rule on every
-                // cell, so that it needs no correction.
-                double f = 1., e = 1.;
-                if (k > 0.)
-                  {
-                    f = std::cos(k * r);
-                    e = f + k * r * std::sin(k * r);
-                  }
-                else if (kappa > 0.)
-                  {
-                    f = std::exp(-kappa * r);
-                    e = (1. + kappa * r) * f;
-                  }
-                const double single = inverse_4pi * f / r * JxW[p];
-                const double dipole =
-                  -inverse_4pi * (R * normals[p]) * e / (r * r * r) * JxW[p];
+                // The regular rule, as the multipole method sums it. The
+                // dense assembly integrates the imaginary part of the
+                // Helmholtz kernel with this rule on every cell, so that it
+                // needs no correction.
+                std::fill(point_n.begin(), point_n.end(), 0.);
+                std::fill(point_d.begin(), point_d.end(), 0.);
+                const double laplace_point = add_point_rows(
+                  c, x, point_n.data(), point_d.data(), nullptr, nullptr);
+                if (laplace_sums && near)
+                  laplace_corrections[r] += laplace_sum - laplace_point;
                 for (unsigned int j = 0; j < dpc; ++j)
                   {
-                    point_n[j] += dipole * shape(q, j);
-                    point_d[j] += single * shape(q, j);
+                    const std::size_t k = std::lower_bound(columns.begin(),
+                                                           columns.end(),
+                                                           cell_dofs[c][j]) -
+                                          columns.begin();
+                    std::array<double, 4> &entry = entries[k];
+                    if (near)
+                      {
+                        corrected[k] = true;
+                        entry[0] += exact_n[j];
+                        entry[1] += exact_d[j];
+                        entry[2] += exact_n[j] - point_n[j];
+                        entry[3] += exact_d[j] - point_d[j];
+                      }
+                    else
+                      {
+                        entry[0] += point_n[j];
+                        entry[1] += point_d[j];
+                      }
                   }
-                if (laplace_pair)
-                  laplace_point += -inverse_4pi * (R * normals[p]) /
-                                   (r * r * r) * JxW[p] * shape_sum[q];
               }
-            if (laplace_pair)
-              laplace_corrections[r] += laplace_sum - laplace_point;
-            auto &row = entries[r];
-            for (unsigned int j = 0; j < dpc; ++j)
+            for (std::size_t k = 0; k < columns.size(); ++k)
               {
-                std::array<double, 4> &entry = row[cell_dofs[c][j]];
-                if (near)
+                // The cells of i are near it: their entries are there
+                // without the band as well.
+                if (columns[k] == i)
                   {
-                    entry[0] += exact_n[j];
-                    entry[1] += exact_d[j];
-                    entry[2] += exact_n[j] - point_n[j];
-                    entry[3] += exact_d[j] - point_d[j];
+                    diagonal_n[r] = entries[k][0];
+                    diagonal_d[r] = entries[k][1];
                   }
-                else
+                if (corrected[k])
                   {
-                    entry[0] += point_n[j];
-                    entry[1] += point_d[j];
+                    block.columns.push_back(columns[k]);
+                    block.neumann.push_back(entries[k][2]);
+                    block.dirichlet.push_back(entries[k][3]);
+                  }
+                if (keep_band)
+                  {
+                    band_block.columns.push_back(columns[k]);
+                    band_block.neumann.push_back(entries[k][0]);
+                    band_block.dirichlet.push_back(entries[k][1]);
                   }
               }
-            ++row_pairs[r];
-            row_corrections[r] += near;
+            block.starts.push_back(block.columns.size());
+            band_block.starts.push_back(band_block.columns.size());
           }
+        // The copy takes no more than the entries.
+        corrections.blocks[b] = block;
+        if (keep_band)
+          band.blocks[b] = band_block;
       }
   };
-  parallel::apply_to_subranges(std::size_t(0), own_rows.size(), integrate, 16);
-
-  TrilinosWrappers::SparsityPattern sparsity(owned, owned, mpi_communicator);
-  n_band_pairs      = 0;
-  n_corrected_pairs = 0;
-  for (std::size_t r = 0; r < own_rows.size(); ++r)
-    {
-      for (const auto &[j, entry] : entries[r])
-        sparsity.add(own_rows[r], j);
-      n_band_pairs += row_pairs[r];
-      n_corrected_pairs += row_corrections[r];
-    }
-  sparsity.compress();
-  for (auto *matrix : {&correction_n, &correction_d, &band_n, &band_d})
-    matrix->reinit(sparsity);
-  for (std::size_t r = 0; r < own_rows.size(); ++r)
-    for (const auto &[j, entry] : entries[r])
-      {
-        band_n.set(own_rows[r], j, entry[0]);
-        band_d.set(own_rows[r], j, entry[1]);
-        correction_n.set(own_rows[r], j, entry[2]);
-        correction_d.set(own_rows[r], j, entry[3]);
-      }
-  for (auto *matrix : {&correction_n, &correction_d, &band_n, &band_d})
-    matrix->compress(VectorOperation::insert);
-  // The entries are in the matrices.
-  std::vector<std::map<types::global_dof_index, std::array<double, 4>>>().swap(
-    entries);
-  sparsity.clear();
+  parallel::apply_to_subranges(std::size_t(0), n_blocks, integrate, 1);
+  n_band_pairs = std::accumulate(block_pairs.begin(), block_pairs.end(), 0ul);
+  n_corrected_pairs =
+    std::accumulate(block_corrections.begin(), block_corrections.end(), 0ul);
   setup_near = seconds_since(start);
 
   if (laplace_sums)
@@ -301,6 +412,93 @@ CollocationFMMOperator::reinit(const DoFHandler<2, 3>           &dh,
     }
   time_products = 0;
   n_products    = 0;
+}
+
+
+
+CollocationFMMOperator::NearRow
+CollocationFMMOperator::band_row(const types::global_dof_index i) const
+{
+  AssertThrow(has_band, ExcMessage("The near band has not been kept."));
+  return band.row(own_dofs.index_within_set(i));
+}
+
+
+
+std::pair<double, double>
+CollocationFMMOperator::diagonal(const types::global_dof_index i) const
+{
+  const auto r = own_dofs.index_within_set(i);
+  return {diagonal_n[r], diagonal_d[r]};
+}
+
+
+
+void
+CollocationFMMOperator::matrix_row(const types::global_dof_index i,
+                                   std::vector<double>          &neumann,
+                                   std::vector<double>          &dirichlet,
+                                   std::vector<double>          &neumann_imag,
+                                   std::vector<double> &dirichlet_imag) const
+{
+  const bool         helmholtz = wavenumber > 0.;
+  const unsigned int dpc       = shape.n();
+  neumann.assign(n_dofs, 0.);
+  dirichlet.assign(n_dofs, 0.);
+  neumann_imag.assign(helmholtz ? n_dofs : 0, 0.);
+  dirichlet_imag.assign(helmholtz ? n_dofs : 0, 0.);
+  // The rows over a cell: N, D and their imaginary parts.
+  std::vector<double> cell_rows(4 * dpc);
+  double *const       n = cell_rows.data();
+  double *const d = n + dpc, *const n_imag = helmholtz ? d + dpc : nullptr,
+                *const d_imag = helmholtz ? d + 2 * dpc : nullptr;
+  for (unsigned int c = 0; c < cell_dofs.size(); ++c)
+    {
+      std::fill(cell_rows.begin(), cell_rows.end(), 0.);
+      add_point_rows(c, points[n_sources + i], n, d, n_imag, d_imag);
+      for (unsigned int j = 0; j < dpc; ++j)
+        {
+          neumann[cell_dofs[c][j]] += n[j];
+          dirichlet[cell_dofs[c][j]] += d[j];
+        }
+      if (helmholtz)
+        for (unsigned int j = 0; j < dpc; ++j)
+          {
+            neumann_imag[cell_dofs[c][j]] += n_imag[j];
+            dirichlet_imag[cell_dofs[c][j]] += d_imag[j];
+          }
+    }
+  const NearRow near = corrections.row(own_dofs.index_within_set(i));
+  for (unsigned int k = 0; k < near.columns.size(); ++k)
+    {
+      neumann[near.columns[k]] += near.neumann[k];
+      dirichlet[near.columns[k]] += near.dirichlet[k];
+    }
+}
+
+
+
+std::vector<double>
+CollocationFMMOperator::near_products(const Vector<double> &phi,
+                                      const Vector<double> &dphi_dn) const
+{
+  std::vector<double> products(own_dofs.n_elements());
+  parallel::apply_to_subranges(
+    std::size_t(0),
+    products.size(),
+    [&](const std::size_t begin, const std::size_t end) {
+      for (std::size_t r = begin; r < end; ++r)
+        {
+          const NearRow row = corrections.row(r);
+          double        sum = 0;
+          for (unsigned int k = 0; k < row.columns.size(); ++k)
+            sum += row.neumann[k] * phi[row.columns[k]] -
+                   row.dirichlet[k] * dphi_dn[row.columns[k]];
+          products[r] = sum;
+        }
+    },
+    NearRows::rows_per_block);
+  return products;
 }
 
 
@@ -331,9 +529,11 @@ CollocationFMMOperator::vmult(
   const unsigned int                     dpc = shape.n();
   std::vector<std::vector<double>>       charges(k), potentials;
   std::vector<std::vector<Tensor<1, 3>>> dipoles(k);
+  std::vector<std::vector<double>>       near(k);
   for (unsigned int s = 0; s < k; ++s)
     {
       const Vector<double> phi_all(*phi[s]), dphi_dn_all(*dphi_dn[s]);
+      near[s] = near_products(phi_all, dphi_dn_all);
       charges[s].assign(n_sources + n_dofs, 0.);
       dipoles[s].assign(n_sources + n_dofs, Tensor<1, 3>());
       for (unsigned int c = 0; c < cell_dofs.size(); ++c)
@@ -354,15 +554,10 @@ CollocationFMMOperator::vmult(
 
   for (unsigned int s = 0; s < k; ++s)
     {
-      TrilinosWrappers::MPI::Vector &result = *dst[s];
-      TrilinosWrappers::MPI::Vector  single(result), far(result);
-      correction_n.vmult(result, *phi[s]);
-      correction_d.vmult(single, *dphi_dn[s]);
-      result -= single;
-      for (const auto i : result.locally_owned_elements())
-        far(i) = potentials[s][n_sources + i];
-      far.compress(VectorOperation::insert);
-      result += far;
+      std::size_t r = 0;
+      for (const auto i : own_dofs)
+        (*dst[s])(i) = near[s][r++] + potentials[s][n_sources + i];
+      dst[s]->compress(VectorOperation::insert);
     }
   time_products += seconds_since(start);
   n_products += k;
@@ -412,19 +607,18 @@ CollocationFMMOperator::vmult_complex(
   fmm.evaluate_complex_sets(charges, dipoles, potentials, true);
 
   // The near corrections are those of the real part of the kernel, real.
-  for (const bool imaginary : {false, true})
+  const std::vector<double> near = near_products(phi_all, dphi_dn_all);
+  const std::vector<double> near_imag =
+    near_products(phi_all_imag, dphi_dn_all_imag);
+  std::size_t r = 0;
+  for (const auto i : own_dofs)
     {
-      TrilinosWrappers::MPI::Vector &result = imaginary ? dst_imag : dst;
-      TrilinosWrappers::MPI::Vector  single(result), far(result);
-      correction_n.vmult(result, imaginary ? phi_imag : phi);
-      correction_d.vmult(single, imaginary ? dphi_dn_imag : dphi_dn);
-      result -= single;
-      for (const auto i : result.locally_owned_elements())
-        far(i) = imaginary ? potentials[0][n_sources + i].imag() :
-                             potentials[0][n_sources + i].real();
-      far.compress(VectorOperation::insert);
-      result += far;
+      dst(i)      = near[r] + potentials[0][n_sources + i].real();
+      dst_imag(i) = near_imag[r] + potentials[0][n_sources + i].imag();
+      ++r;
     }
+  dst.compress(VectorOperation::insert);
+  dst_imag.compress(VectorOperation::insert);
   time_products += seconds_since(start);
   n_products += 2;
 }
@@ -439,6 +633,10 @@ CollocationFMMOperator::print_statistics(std::ostream &out) const
   const double corrected =
     Utilities::MPI::sum(static_cast<double>(n_corrected_pairs),
                         mpi_communicator);
+  const double near_memory =
+    Utilities::MPI::sum(static_cast<double>(corrections.memory_consumption() +
+                                            band.memory_consumption()),
+                        mpi_communicator);
   const double near_time = Utilities::MPI::max(setup_near, mpi_communicator);
   const double jump_time = Utilities::MPI::max(setup_jump, mpi_communicator);
   const double product_time =
@@ -448,9 +646,10 @@ CollocationFMMOperator::print_statistics(std::ostream &out) const
     out << "  collocation FMM: " << n_sources << " quadrature points, "
         << n_dofs << " support points; " << pairs
         << " pairs of a support point and a cell in the near band, of which "
-        << corrected << " corrected; setup: geometry " << setup_geometry
-        << " s, tree " << setup_tree << " s, near field " << near_time
-        << " s (slowest process)"
+        << corrected << " corrected, " << 1e-9 * near_memory
+        << " GB for the corrections" << (has_band ? " and the band" : "")
+        << "; setup: geometry " << setup_geometry << " s, tree " << setup_tree
+        << " s, near field " << near_time << " s (slowest process)"
         << (laplace_row_sums.size() > 0 ?
               ", jump coefficient " + std::to_string(jump_time) + " s" :
               std::string())

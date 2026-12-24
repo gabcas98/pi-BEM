@@ -6009,11 +6009,20 @@ BEMProblem<dim>::assemble_fmm_preconditioner()
   const Vector<double> column_dirichlet_nodes(dirichlet_nodes);
   const Vector<double> column_robin_nodes(robin_nodes);
   const Vector<double> column_robin_diagonal(robin_matrix_diagonal);
-  const TrilinosWrappers::SparseMatrix &band_n = collocation_fmm.band_neumann();
-  const TrilinosWrappers::SparseMatrix &band_d =
-    collocation_fmm.band_dirichlet();
-  fmm_band_system.reinit(band_n);
-  fmm_band_system = 0;
+  {
+    TrilinosWrappers::SparsityPattern    sparsity(this_cpu_set,
+                                               this_cpu_set,
+                                               mpi_communicator);
+    std::vector<types::global_dof_index> columns;
+    for (const auto i : this_cpu_set)
+      {
+        const auto row = collocation_fmm.band_row(i);
+        columns.assign(row.columns.begin(), row.columns.end());
+        sparsity.add_entries(i, columns.begin(), columns.end(), true);
+      }
+    sparsity.compress();
+    fmm_band_system.reinit(sparsity);
+  }
   for (const auto i : this_cpu_set)
     {
       if (constraints.is_constrained(i))
@@ -6021,24 +6030,21 @@ BEMProblem<dim>::assemble_fmm_preconditioner()
           fmm_band_system.set(i, i, 1.);
           continue;
         }
-      auto d = band_d.begin(i);
-      // end() copies the row: once, not at every entry.
-      const auto end = band_n.end(i);
-      for (auto n = band_n.begin(i); n != end; ++n, ++d)
+      const auto row = collocation_fmm.band_row(i);
+      for (unsigned int k = 0; k < row.columns.size(); ++k)
         {
-          const types::global_dof_index j = n->column();
-          Assert(d->column() == j, ExcInternalError());
-          double value;
+          const types::global_dof_index j = row.columns[k];
+          double                        value;
           if (column_dirichlet_nodes(j) == 0)
             {
-              value = n->value();
+              value = row.neumann[k];
               if (column_robin_nodes(j) == 1)
-                value += d->value() * column_robin_diagonal(j);
+                value += row.dirichlet[k] * column_robin_diagonal(j);
               if (i == j)
                 value += alpha(i);
             }
           else
-            value = -d->value();
+            value = -row.dirichlet[k];
           fmm_band_system.set(i, j, value);
         }
     }
@@ -6131,13 +6137,10 @@ BEMProblem<dim>::assemble_fmm_preconditioner_complex()
   if (near_field_preconditioner.is_initialized() && !changed)
     return;
 
-  const ComplexSystemColumns            column(dirichlet_nodes,
+  const ComplexSystemColumns column(dirichlet_nodes,
                                     robin_nodes,
                                     robin_matrix_diagonal,
                                     robin_matrix_diagonal_imag);
-  const TrilinosWrappers::SparseMatrix &band_n = collocation_fmm.band_neumann();
-  const TrilinosWrappers::SparseMatrix &band_d =
-    collocation_fmm.band_dirichlet();
   near_field_preconditioner.initialize(
     this_cpu_set,
     mpi_communicator,
@@ -6155,14 +6158,12 @@ BEMProblem<dim>::assemble_fmm_preconditioner_complex()
             }
           return;
         }
-      auto d = band_d.begin(i);
-      // end() copies the row: once, not at every entry.
-      const auto end = band_n.end(i);
-      for (auto n = band_n.begin(i); n != end; ++n, ++d)
+      const auto row = collocation_fmm.band_row(i);
+      for (unsigned int k = 0; k < row.columns.size(); ++k)
         {
-          const types::global_dof_index j = n->column();
-          Assert(d->column() == j, ExcInternalError());
-          std::complex<double> value = column.entry(j, n->value(), d->value());
+          const types::global_dof_index j = row.columns[k];
+          std::complex<double>          value =
+            column.entry(j, row.neumann[k], row.dirichlet[k]);
           if (i == j && dirichlet_nodes(i) != 1)
             value += double(alpha(i));
           columns.push_back(j);

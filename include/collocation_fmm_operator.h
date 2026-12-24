@@ -15,6 +15,7 @@
 #ifndef collocation_fmm_operator_h
 #define collocation_fmm_operator_h
 
+#include <deal.II/base/array_view.h>
 #include <deal.II/base/index_set.h>
 #include <deal.II/base/quadrature.h>
 
@@ -23,7 +24,6 @@
 #include <deal.II/fe/mapping.h>
 
 #include <deal.II/lac/full_matrix.h>
-#include <deal.II/lac/trilinos_sparse_matrix.h>
 #include <deal.II/lac/trilinos_vector.h>
 #include <deal.II/lac/vector.h>
 
@@ -58,7 +58,9 @@ using namespace dealii;
  * The near band holds, for every support point, the rows on all cells
  * within the reach of the quasi-singular rule, those of the rule the dense
  * assembly takes; the preconditioner of the collocation system is built on
- * it.
+ * it. It is two to three times larger than the corrections, and is kept only on
+ * request: a preconditioner that takes whole rows, by matrix_row(), or the
+ * diagonal does without it.
  *
  * For the screened and the Helmholtz kernel the setup also sums the rows of
  * the double layer of the Laplace kernel with the same rules, the
@@ -73,6 +75,14 @@ class CollocationFMMOperator
 {
 public:
   using CellIterator = DoFHandler<2, 3>::active_cell_iterator;
+
+  /// A row of the near field: its columns, in ascending order, and the
+  /// entries of N and of D.
+  struct NearRow
+  {
+    ArrayView<const unsigned int> columns;
+    ArrayView<const double>       neumann, dirichlet;
+  };
 
   /// The rows of the dense assembly at the support point of i on a cell,
   /// for the cells within the reach of the quasi-singular rule: true, with
@@ -95,7 +105,8 @@ public:
    * build the multipole tree of these points and of the support points,
    * and integrate the corrections and the band of the rows of this
    * process: the cells within near_ratio + 1 diameters of a support point
-   * from the centre of the cell are offered to rows. Collective.
+   * from the centre of the cell are offered to rows. The band is kept if
+   * keep_band is true. Collective.
    */
   void
   reinit(const DoFHandler<2, 3>           &dof_handler,
@@ -105,7 +116,8 @@ public:
          const IndexSet                   &locally_owned_dofs,
          const double                      near_ratio,
          const RowIntegrator              &rows,
-         const LaplaceFMM::AdditionalData &fmm_data);
+         const LaplaceFMM::AdditionalData &fmm_data,
+         const bool                        keep_band = true);
 
   /// dst = N phi - D dphi_dn on the own rows, the combination that the
   /// collocation system and its right-hand side take, in one evaluation of
@@ -141,18 +153,29 @@ public:
                 const TrilinosWrappers::MPI::Vector &dphi_dn,
                 const TrilinosWrappers::MPI::Vector &dphi_dn_imag) const;
 
-  /// The rows of N and of D on the near band.
-  const TrilinosWrappers::SparseMatrix &
-  band_neumann() const
-  {
-    return band_n;
-  }
+  /// The own row of i on the near band, if reinit() has kept it.
+  NearRow
+  band_row(const types::global_dof_index i) const;
 
-  const TrilinosWrappers::SparseMatrix &
-  band_dirichlet() const
-  {
-    return band_d;
-  }
+  /// The diagonal entries of N and of D on the own row of i, with or
+  /// without the band.
+  std::pair<double, double>
+  diagonal(const types::global_dof_index i) const;
+
+  /**
+   * The whole own row of i of N and of D, that of the products but for the
+   * truncation of the expansions: the regular rule on all cells, plus the
+   * corrections. The arrays are resized to all degrees of freedom; those of
+   * the imaginary parts are left empty unless the kernel is that of
+   * Helmholtz. It costs one kernel for every quadrature point, on this
+   * process alone.
+   */
+  void
+  matrix_row(const types::global_dof_index i,
+             std::vector<double>          &neumann,
+             std::vector<double>          &dirichlet,
+             std::vector<double>          &neumann_imag,
+             std::vector<double>          &dirichlet_imag) const;
 
   /// The row sums of the double layer of the Laplace kernel with the rules
   /// of the operator, on the own rows, for the screened and the Helmholtz
@@ -163,32 +186,83 @@ public:
     return laplace_row_sums;
   }
 
-  /// Sizes, times of the setup and mean time of a product; collective.
+  /// Sizes, memory of the near field, times of the setup and mean time of a
+  /// product; collective.
   void
   print_statistics(std::ostream &out) const;
 
 private:
+  /// Sparse rows of N and of D on the same columns, for consecutive own
+  /// rows. In blocks of rows, each allocated once and at its size: arrays of
+  /// all rows would grow, and hold their entries twice while they do.
+  struct NearRows
+  {
+    struct Block
+    {
+      /// The first entry of every row, and the end of the last one.
+      std::vector<std::size_t>  starts;
+      std::vector<unsigned int> columns;
+      std::vector<double>       neumann, dirichlet;
+    };
+
+    static constexpr unsigned int rows_per_block = 64;
+
+    std::vector<Block> blocks;
+
+    NearRow
+    row(const std::size_t r) const;
+
+    /// In bytes.
+    std::size_t
+    memory_consumption() const;
+  };
+
+  /// Add the rows over a cell of the regular rule at x, the terms of the
+  /// point sums, to four arrays of the size of its degrees of freedom; those
+  /// of the imaginary parts are taken for the Helmholtz kernel and may be
+  /// null. Return the row sum of the double layer of the Laplace kernel.
+  double
+  add_point_rows(const unsigned int cell,
+                 const Point<3>    &x,
+                 double            *neumann,
+                 double            *dirichlet,
+                 double            *neumann_imag,
+                 double            *dirichlet_imag) const;
+
+  /// The corrections of N phi - D dphi_dn, row by own row, from the vectors
+  /// on all degrees of freedom.
+  std::vector<double>
+  near_products(const Vector<double> &phi, const Vector<double> &dphi_dn) const;
+
   MPI_Comm mpi_communicator;
 
   types::global_dof_index n_dofs     = 0;
   unsigned int            n_q_points = 0;
   unsigned int            n_sources  = 0;
-  /// The wavenumber of the Helmholtz kernel, zero for the others.
-  double wavenumber = 0.;
+  /// The wavenumber of the Helmholtz kernel and the coefficient of the
+  /// screened kernel, zero for the others.
+  double wavenumber = 0., kappa = 0.;
 
   /// The degrees of freedom of every cell.
   std::vector<std::vector<types::global_dof_index>> cell_dofs;
   /// Weights and normals at the quadrature points, cell by cell.
   std::vector<double>       JxW;
   std::vector<Tensor<1, 3>> normals;
-  /// Shape values at the reference quadrature points, shape(q, j).
-  FullMatrix<double> shape;
+  /// Shape values at the reference quadrature points, shape(q, j), and their
+  /// sums over j.
+  FullMatrix<double>  shape;
+  std::vector<double> shape_sums;
 
   /// The quadrature points, then the support points as the targets.
-  LaplaceFMM fmm;
+  std::vector<Point<3>> points;
+  LaplaceFMM            fmm;
 
-  /// The corrections of the near pairs of the own rows, and the near band.
-  TrilinosWrappers::SparseMatrix correction_n, correction_d, band_n, band_d;
+  /// The corrections of the near pairs of the own rows, the near band if it
+  /// is kept, and the diagonal of N and D.
+  IndexSet            own_dofs;
+  NearRows            corrections, band;
+  bool                has_band = false;
+  std::vector<double> diagonal_n, diagonal_d;
 
   /// See laplace_neumann_row_sums().
   TrilinosWrappers::MPI::Vector laplace_row_sums;
