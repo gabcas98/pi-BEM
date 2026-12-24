@@ -615,7 +615,51 @@ BEMProblem<dim>::reinit()
   DoFRenumbering::subdomain_wise(dh);
   DoFRenumbering::subdomain_wise(gradient_dh);
 
-  vector_constraints.reinit();
+  std::vector<types::subdomain_id> dofs_domain_association(dh.n_dofs());
+
+  DoFTools::get_subdomain_association(dh, dofs_domain_association);
+  std::vector<types::subdomain_id> vector_dofs_domain_association(
+    gradient_dh.n_dofs());
+
+  DoFTools::get_subdomain_association(gradient_dh,
+                                      vector_dofs_domain_association);
+
+  this_cpu_set.clear();
+  vector_this_cpu_set.clear();
+  this_cpu_set.set_size(dh.n_dofs());
+  vector_this_cpu_set.set_size(gradient_dh.n_dofs());
+
+  // We compute this two vector in order to use an eventual
+  // DoFRenumbering::subdomain_wise At the time being we don't. We need to
+  // decide the better strategy.
+
+  // We need to enforce consistency between the non-ghosted IndexSets.
+  // To be changed accordingly with the DoFRenumbering strategy.
+  pcout << "you are using " << sizeof(dh.n_dofs()) << " bytes indices"
+        << std::endl;
+  pcout << "setting cpu_sets" << std::endl;
+
+  for (types::global_dof_index i = 0; i < dh.n_dofs(); ++i)
+    if (dofs_domain_association[i] == this_mpi_process)
+      {
+        this_cpu_set.add_index(i);
+        types::global_dof_index dummy = sub_wise_to_original[i];
+        for (unsigned int idim = 0; idim < dim; ++idim)
+          {
+            vector_this_cpu_set.add_index(
+              vec_original_to_sub_wise[gradient_dh.n_dofs() / dim * idim +
+                                       dummy]);
+          }
+      }
+
+  this_cpu_set.compress();
+  vector_this_cpu_set.compress();
+
+  // Every process stores all the constraints: map_vector, which it holds whole,
+  // needs them. The owned set tells distribute() which entries of the
+  // distributed vectors to import.
+  const IndexSet all_vector_dofs = complete_index_set(gradient_dh.n_dofs());
+  vector_constraints.reinit(vector_this_cpu_set, all_vector_dofs);
   DoFTools::make_hanging_node_constraints(gradient_dh, vector_constraints);
   vector_constraints.close();
   if (mapping_type == "FE")
@@ -810,7 +854,7 @@ BEMProblem<dim>::reinit()
 
   if (exact_geometry)
     {
-      vector_constraints.clear();
+      vector_constraints.reinit(vector_this_cpu_set, all_vector_dofs);
       const auto corrected =
         ExactGeometry::make_mapping_hanging_node_constraints(
           *mapping, gradient_dh, vector_constraints);
@@ -825,45 +869,6 @@ BEMProblem<dim>::reinit()
 
   pcout << "phi dofs: " << dh.n_dofs()
         << " gradient phi dofs: " << gradient_dh.n_dofs() << std::endl;
-  std::vector<types::subdomain_id> dofs_domain_association(n_dofs);
-
-  DoFTools::get_subdomain_association(dh, dofs_domain_association);
-  std::vector<types::subdomain_id> vector_dofs_domain_association(
-    gradient_dh.n_dofs());
-
-  DoFTools::get_subdomain_association(gradient_dh,
-                                      vector_dofs_domain_association);
-
-  this_cpu_set.clear();
-  vector_this_cpu_set.clear();
-  this_cpu_set.set_size(dh.n_dofs());
-  vector_this_cpu_set.set_size(gradient_dh.n_dofs());
-
-  // We compute this two vector in order to use an eventual
-  // DoFRenumbering::subdomain_wise At the time being we don't. We need to
-  // decide the better strategy.
-
-  // We need to enforce consistency between the non-ghosted IndexSets.
-  // To be changed accordingly with the DoFRenumbering strategy.
-  pcout << "you are using " << sizeof(dh.n_dofs()) << " bytes indices"
-        << std::endl;
-  pcout << "setting cpu_sets" << std::endl;
-
-  for (types::global_dof_index i = 0; i < dh.n_dofs(); ++i)
-    if (dofs_domain_association[i] == this_mpi_process)
-      {
-        this_cpu_set.add_index(i);
-        types::global_dof_index dummy = sub_wise_to_original[i];
-        for (unsigned int idim = 0; idim < dim; ++idim)
-          {
-            vector_this_cpu_set.add_index(
-              vec_original_to_sub_wise[gradient_dh.n_dofs() / dim * idim +
-                                       dummy]);
-          }
-      }
-
-  this_cpu_set.compress();
-  vector_this_cpu_set.compress();
 
   // At this point we just need to create a ghosted IndexSet for the scalar
   // DoFHandler. This can be through the builtin dealii function.
