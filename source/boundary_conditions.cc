@@ -375,6 +375,10 @@ BoundaryConditions<dim>::solve_complex_problem(bool reset_matrix)
                             bem.robin_matrix_diagonal_imag,
                             bem.robin_rhs,
                             bem.robin_rhs_imag);
+  if (bem.robin_flux_operator)
+    bem.robin_flux_operator->add_known_term(current_component,
+                                            bem.robin_rhs,
+                                            bem.robin_rhs_imag);
 
   set_cellwise_data(current_component, 0);
   set_cellwise_data(current_component + 1, 1);
@@ -1686,6 +1690,20 @@ BoundaryConditions<dim>::compute_errors_by_material(bool complex,
           localized_dphi_dn_other = get_dphi_dn(current_component - 1);
         }
     }
+  // the term of BEMProblem::robin_flux_operator in the Robin condition
+  Vector<double> localized_robin_term, localized_robin_term_imag;
+  if (complex && bem.robin_flux_operator)
+    {
+      TrilinosWrappers::MPI::Vector term(bem.this_cpu_set, mpi_communicator),
+        term_imag(bem.this_cpu_set, mpi_communicator);
+      const unsigned int real = current_component - (current_is_real ? 0 : 1);
+      bem.robin_flux_operator->vmult_add(term,
+                                         term_imag,
+                                         get_phi(real),
+                                         get_phi(real + 1));
+      localized_robin_term      = term;
+      localized_robin_term_imag = term_imag;
+    }
   Vector<double> localized_gradient_solution(
     bem.get_vector_gradients_solution());
   Vector<double> localized_surface_gradient_solution(
@@ -1979,6 +1997,11 @@ BoundaryConditions<dim>::compute_errors_by_material(bool complex,
                               dph_dn.imag(tmp);
                             }
 
+                          if (localized_robin_term.size() > 0)
+                            dph_dn -=
+                              std::complex<double>(localized_robin_term(dof),
+                                                   localized_robin_term_imag(
+                                                     dof));
                           auto residual = c0 * ph + c1 * dph_dn;
                           if (current_is_real)
                             {

@@ -37,6 +37,14 @@ public:
             const TrilinosWrappers::MPI::Vector &phi,
             const TrilinosWrappers::MPI::Vector &phi_imag) const = 0;
 
+  /// Added to c/b, the known term of the Robin condition of the components
+  /// component and component + 1 (real and imaginary part). Collective.
+  virtual void
+  add_known_term(const unsigned int /*component*/,
+                 TrilinosWrappers::MPI::Vector & /*real*/,
+                 TrilinosWrappers::MPI::Vector & /*imaginary*/) const
+  {}
+
   /// row -= T^T single_layer, for one row of the matrix of the single layer,
   /// of the size of all degrees of freedom. Not collective.
   virtual void
