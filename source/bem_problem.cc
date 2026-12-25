@@ -865,8 +865,6 @@ BEMProblem<dim>::reinit()
             << corrected.off_edge_points << std::endl;
     }
 
-  const types::global_dof_index n_dofs = dh.n_dofs();
-
   pcout << "phi dofs: " << dh.n_dofs()
         << " gradient phi dofs: " << gradient_dh.n_dofs() << std::endl;
 
