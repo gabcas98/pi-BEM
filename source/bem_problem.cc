@@ -4360,6 +4360,12 @@ BEMProblem<dim>::vmult(TrilinosWrappers::MPI::Vector       &dst,
   serv_phi_robin.scale(robin_nodes);
   serv_phi_robin_imag.scale(robin_nodes);
 
+  if (robin_flux_operator)
+    robin_flux_operator->vmult_add(serv_dphi_dn,
+                                   serv_dphi_dn_imag,
+                                   serv_phi_robin,
+                                   serv_phi_robin_imag);
+
   if (solution_method == "Direct")
     {
       serv_phi += serv_phi_robin;
@@ -5215,6 +5221,10 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
     solver_control,
     SolverGMRES<TrilinosWrappers::MPI::BlockVector>::AdditionalData(1000));
 
+  if (robin_flux_operator)
+    robin_flux_operator->set_robin_coefficient(robin_matrix_diagonal,
+                                               robin_matrix_diagonal_imag);
+
   system_rhs_blocked = 0;
   sol_blocked        = 0;
   alpha              = 0;
@@ -5376,6 +5386,9 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
   phi_imag.compress(VectorOperation::insert);
   dphi_dn.compress(VectorOperation::insert);
   dphi_dn_imag.compress(VectorOperation::insert);
+
+  if (robin_flux_operator)
+    robin_flux_operator->vmult_add(dphi_dn, dphi_dn_imag, phi, phi_imag);
 }
 
 // This method performs a Bem resolution,
@@ -6171,6 +6184,11 @@ BEMProblem<dim>::complex_system_data() const
             data.push_back(entry.second);
           }
     }
+  if (robin_flux_operator)
+    {
+      const std::vector<double> additional = robin_flux_operator->data();
+      data.insert(data.end(), additional.begin(), additional.end());
+    }
   return data;
 }
 
@@ -6277,6 +6295,9 @@ BEMProblem<dim>::assemble_two_level_preconditioner()
               coefficient = std::max(coefficient,
                                      std::hypot(column.coefficient(j),
                                                 column.coefficient_imag(j)));
+          if (robin_flux_operator && column.robin(dofs[0]) == 1)
+            coefficient +=
+              robin_flux_operator->size_estimate(cell->diameter() / fe->degree);
           if (coefficient * cell->diameter() > two_level_robin_threshold ||
               (n_dirichlet > 0 && n_dirichlet < dofs.size()))
             for (const auto j : dofs)
@@ -6310,6 +6331,15 @@ BEMProblem<dim>::assemble_two_level_preconditioner()
                                    helmholtz ? dirichlet_imag[j] : 0.));
           if (dirichlet_nodes(i) != 1)
             row[i] += double(alpha(i));
+          if (robin_flux_operator)
+            {
+              std::vector<std::complex<double>> single_layer(row.size());
+              for (types::global_dof_index j = 0; j < row.size(); ++j)
+                single_layer[j] =
+                  std::complex<double>(dirichlet[j],
+                                       helmholtz ? dirichlet_imag[j] : 0.);
+              robin_flux_operator->subtract_transposed(row, single_layer);
+            }
         },
         [&](const types::global_dof_index i) {
           const auto [neumann_ii, dirichlet_ii] = collocation_fmm.diagonal(i);
@@ -6368,6 +6398,9 @@ BEMProblem<dim>::factorize_complex_system()
   for (unsigned int k = 0; k < columns.size(); ++k)
     columns[k] = column_map.GID64(k);
 
+  std::vector<std::complex<double>> single_layer(
+    robin_flux_operator ? dh.n_dofs() : 0);
+
   Timer timer(mpi_communicator, true);
   dense_lu.factorize(
     this_cpu_set,
@@ -6413,9 +6446,13 @@ BEMProblem<dim>::factorize_complex_system()
           const std::complex<double>    d(values[1][k],
                                        helmholtz ? values[3][k] : 0.);
           row[j] = column.entry(j, n, d);
+          if (robin_flux_operator)
+            single_layer[j] = d;
         }
       if (dirichlet_nodes(i) != 1)
         row[i] += double(alpha(i));
+      if (robin_flux_operator)
+        robin_flux_operator->subtract_transposed(row, single_layer);
     });
   dense_lu_data = data;
   timer.stop();

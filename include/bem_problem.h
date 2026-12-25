@@ -131,6 +131,7 @@
 #include "../include/near_field_preconditioner.h"
 #include "../include/projected_mapping.h"
 #include "../include/projected_quadrature.h"
+#include "../include/robin_flux_operator.h"
 #include "../include/two_level_preconditioner.h"
 
 using namespace dealii;
@@ -1258,6 +1259,10 @@ public:
   /// whether they are in single precision, and what the matrix takes from
   /// each own row and column besides the integral matrices, to tell whether
   /// another component of the potential can use them.
+  /// An additional term of the flux of the Robin nodes, for the complex
+  /// problems in collocation; none by default. Set it after reinit().
+  std::shared_ptr<RobinFluxOperator> robin_flux_operator;
+
   DenseComplexLU      dense_lu;
   bool                dense_lu_single_precision;
   std::vector<double> dense_lu_data;
