@@ -1839,7 +1839,11 @@ BoundaryConditions<dim>::compute_errors_by_material(bool complex,
                               tmp_boundary_gradphi[d] =
                                 gradphi_refval_node[dof][d];
 
-                              auto vec_dof = d * bem.dh.n_dofs() + dof;
+                              // dof is a number of dh, already renumbered by
+                              // process
+                              const auto vec_dof =
+                                d * bem.dh.n_dofs() +
+                                bem.sub_wise_to_original[dof];
 
                               tmp_norm[d] = localised_normals
                                 [bem.vec_original_to_sub_wise[vec_dof]];
@@ -1858,16 +1862,14 @@ BoundaryConditions<dim>::compute_errors_by_material(bool complex,
                               gradphi_diff_node
                                 [bem.vec_original_to_sub_wise[vec_dof]] +=
                                 std::abs(
-                                  gradphi_refval_node
-                                    [bem.original_to_sub_wise[dof]][d] -
+                                  gradphi_refval_node[dof][d] -
                                   localized_gradient_solution
                                     [bem.vec_original_to_sub_wise[vec_dof]]);
 
                               tmp_dphi_dn +=
                                 localised_normals
                                   [bem.vec_original_to_sub_wise[vec_dof]] *
-                                gradphi_refval_node
-                                  [bem.original_to_sub_wise[dof]][d];
+                                gradphi_refval_node[dof][d];
                             }
 
                           // if ((tmp_boundary_gradphi - tmp_gradphi).norm() >
@@ -1891,10 +1893,8 @@ BoundaryConditions<dim>::compute_errors_by_material(bool complex,
                           //           << tmp_surface_gradphi << std::endl;
                           //   }
 
-                          dphi_dn_diff_node[bem.original_to_sub_wise[dof]] +=
-                            std::abs(
-                              tmp_dphi_dn -
-                              localized_dphi_dn[bem.original_to_sub_wise[dof]]);
+                          dphi_dn_diff_node[dof] +=
+                            std::abs(tmp_dphi_dn - localized_dphi_dn[dof]);
                         }
                     }
                 }
