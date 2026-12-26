@@ -15,8 +15,11 @@
 #ifndef laplace_fmm_h
 #define laplace_fmm_h
 
+#include <deal.II/base/aligned_vector.h>
 #include <deal.II/base/point.h>
 #include <deal.II/base/tensor.h>
+
+#include <deal.II/lac/full_matrix.h>
 
 #include <mpi.h>
 
@@ -184,6 +187,55 @@ public:
     const std::vector<std::vector<double>>               &charges,
     const std::vector<std::vector<dealii::Tensor<1, 3>>> &dipoles,
     std::vector<std::vector<double>>                     &potentials) const;
+
+  /**
+   * Sources that depend linearly on the values at the nodes of the cells of
+   * a mesh, as those of a boundary integral with a quadrature rule. The
+   * first points of reinit() are those of the rule, cell by cell; the point
+   * q of a cell has the charge weight * sum_j shape(q, j) c_j and the dipole
+   * weight * normal * sum_j shape(q, j) d_j, with the values c and d at the
+   * nodes of the cell. The other points have no source.
+   */
+  struct NodalSources
+  {
+    unsigned int n_nodes = 0;
+    /// The nodes of the cells, one cell after the other.
+    std::vector<unsigned int> cell_nodes;
+    /// The shape functions at the points of the rule, (q, j).
+    dealii::FullMatrix<double> shape;
+    /// Of all points of the rule.
+    std::vector<double>               weights;
+    std::vector<dealii::Tensor<1, 3>> normals;
+  };
+
+  /**
+   * Set the sources of evaluate_nodal(), after reinit() with targets, and
+   * the points, targets, whose potentials this process wants. Laplace
+   * kernel. Collective.
+   */
+  void
+  set_nodal_sources(NodalSources                     sources,
+                    const std::vector<unsigned int> &wanted_points);
+
+  /**
+   * The potentials at the wanted points of this process of n_vectors sets of
+   * nodal sources, 1, 2, 4, 8 or 16. All arrays have the values of the
+   * vectors side by side: the vector v at the node or at the wanted point i
+   * is at i * n_vectors + v. The values of the nodes are whole on every
+   * process.
+   *
+   * The result is that of evaluate_combined_sets(), in a fraction of the
+   * time: the multipoles of a leaf are a matrix, computed once, times the
+   * values of its nodes, and so are the potentials of its targets; all
+   * translations act on the vectors together; each process sends the
+   * multipoles that another one needs, and computes the sources of the leaves
+   * near its targets only. Collective.
+   */
+  void
+  evaluate_nodal(const unsigned int         n_vectors,
+                 const std::vector<double> &charge_values,
+                 const std::vector<double> &dipole_values,
+                 std::vector<double>       &potentials) const;
 
   /**
    * The Helmholtz kernel (AdditionalData::wavenumber): the potentials at all
@@ -415,6 +467,84 @@ private:
   {
     return std::sqrt(3.) * box.half_side;
   }
+
+  /// What evaluate_nodal() needs, besides the tree and the lists.
+  struct NodalData
+  {
+    NodalSources sources;
+    /// The wanted points of all processes, one process after the other from
+    /// wanted_start.
+    std::vector<unsigned int> wanted, wanted_start;
+    /// The matrices of the translations between a parent and its children in
+    /// each octant, on the real coefficients of real_multipoles(), those of
+    /// the parent by row.
+    std::array<std::vector<double>, 8> m2m, l2l;
+
+    /// The rest depends on the split of the work.
+    bool ready = false;
+
+    /// A leaf of my_leaves: its nodes, the multipoles of the charges and of
+    /// the dipoles, coefficients by row and nodes by column, and the
+    /// potentials of its targets, targets by row and coefficients by column.
+    struct Leaf
+    {
+      std::vector<unsigned int> nodes;
+      std::vector<double>       charges, dipoles, potentials;
+    };
+    std::vector<Leaf> leaves;
+
+    /// The place of the expansions of the boxes among those that this
+    /// process has.
+    std::vector<unsigned int> multipole_place, local_place;
+    unsigned int              n_multipoles = 0, n_locals = 0;
+    /// The boxes whose multipoles go to each process, and come from it.
+    std::vector<std::vector<unsigned int>> sent_boxes, received_boxes;
+    /// The boxes above the subtrees, children first.
+    std::vector<unsigned int> shared_boxes;
+    /// The targets of the own leaves, one leaf after the other: the first of
+    /// every leaf, and their number.
+    std::vector<unsigned int> target_place;
+    unsigned int              n_targets = 0;
+    /// Those of them whose potentials go to each process, and the places
+    /// among the own wanted points of those that come from it.
+    std::vector<std::vector<unsigned int>> sent_points, received_points;
+    /// The sources of the leaves near the own targets, one leaf after the
+    /// other: the first of every leaf, the points of the rule, and their
+    /// normals.
+    std::vector<unsigned int>          source_place, near_sources;
+    std::array<std::vector<double>, 3> near_normals;
+    /// The numbers of vectors for which the work has been balanced.
+    std::vector<unsigned int> balanced;
+
+    /// cos(m phi) and sin(m phi), m = 0..p, of the groups of the M2L
+    /// translations, one group after the other.
+    std::vector<double> cos_phi, sin_phi;
+    /// The group of each pair of my_m2l_pairs, and the pairs in the order of
+    /// their targets.
+    std::vector<unsigned int> group, by_target;
+
+    /// Of the last evaluation: the expansions, the values of the sources near
+    /// the own targets, the potentials of these.
+    dealii::AlignedVector<double> multipoles, locals, near_values, potentials;
+  };
+  mutable NodalData nodal;
+
+  void
+  setup_nodal() const;
+
+  template <unsigned int K>
+  void
+  evaluate_nodal(const double *charge_values,
+                 const double *dipole_values,
+                 double       *potentials) const;
+
+  template <unsigned int K>
+  void
+  nodal_multipole_to_local() const;
+
+  template <unsigned int K>
+  void
+  nodal_particle_to_particle() const;
 
   MPI_Comm     mpi_communicator;
   unsigned int n_mpi_processes, this_mpi_process;

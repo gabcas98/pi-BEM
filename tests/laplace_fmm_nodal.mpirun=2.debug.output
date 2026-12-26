@@ -1,0 +1,11 @@
+
+DEAL::at most 40 points per leaf, 1 vectors as one at a time: yes
+DEAL::at most 40 points per leaf, 2 vectors as one at a time: yes
+DEAL::at most 40 points per leaf, 4 vectors as one at a time: yes
+DEAL::at most 40 points per leaf, 8 vectors as one at a time: yes
+DEAL::at most 40 points per leaf, 16 vectors as one at a time: yes
+DEAL::at most 200 points per leaf, 1 vectors as one at a time: yes
+DEAL::at most 200 points per leaf, 2 vectors as one at a time: yes
+DEAL::at most 200 points per leaf, 4 vectors as one at a time: yes
+DEAL::at most 200 points per leaf, 8 vectors as one at a time: yes
+DEAL::at most 200 points per leaf, 16 vectors as one at a time: yes

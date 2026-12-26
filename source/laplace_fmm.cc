@@ -119,6 +119,7 @@ LaplaceFMM::reinit(const std::vector<Point<3>> &points_in,
                          "parameter, not both."));
   const auto start = std::chrono::steady_clock::now();
   data             = data_in;
+  nodal            = NodalData();
   points           = points_in;
   target_flags     = targets;
   build_tree();
@@ -464,6 +465,7 @@ void
 LaplaceFMM::distribute_work() const
 {
   const unsigned int n_boxes = boxes.size();
+  nodal.ready                = false;
   owner.assign(n_boxes, invalid);
   if (speed.size() != n_mpi_processes)
     speed.assign(n_mpi_processes, 1.);
@@ -727,7 +729,7 @@ LaplaceFMM::rebalance(const std::array<double, 6> &times) const
     my_points += boxes[leaf].end - boxes[leaf].begin;
   for (const auto &[a, b] : my_p2p_pairs)
     my_interactions +=
-      static_cast<unsigned long>(boxes[a].end - boxes[a].begin) *
+      static_cast<unsigned long>(boxes[a].target_end - boxes[a].begin) *
       (boxes[b].end - boxes[b].begin);
   const double m2l_time   = times[2];
   const double p2p_time   = times[4];
