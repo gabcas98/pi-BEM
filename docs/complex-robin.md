@@ -553,9 +553,9 @@ clusters of points; the blocks between two clusters are products of low rank,
 with an error of `Block low-rank tolerance` over the size of the rows, and so
 are those of the factors, in single precision. The matrix is never stored: its
 rows come 32 at a time, with a reduced quadrature rule on the cells farther than
-three diameters. The preconditioner makes no assumption on the equations, and a
-residual loses more than a digit at each step, whatever the size of the problem
-and the number of processes.
+three diameters. The preconditioner makes no assumption on the equations. A
+residual loses one or two digits at each step: the cases below take 4 to 10
+steps, which do not grow with the size of the problem or with the processes.
 
 `BlockGCR` solves several right-hand sides at once: each residual is minimized
 over the directions of all systems, and a product of the multipole method with
@@ -591,8 +591,12 @@ included; Intel Core Ultra X7 358H, 16 cores):
 | 40 240 | | | 67 s | 8.8 GB | 6 |
 | 76 402 | | | 194 s | 18.2 GB | 6 |
 
+Without speed there is no steady flow to find and the gain is smaller: 17 s and
+3.6 GB against 35 s and 8.9 GB with 13 779 unknowns (4 steps), 29 s and 4.3 GB
+against 82 s and 12.7 GB with 17 984 (10 steps).
+
 The added mass and the damping are those of the LU up to 0.01%, the forces up to
-0.06%. The rows of the matrix take a time that grows with the square of the
+0.07%. The rows of the matrix take a time that grows with the square of the
 unknowns, 68 of the 194 s of the last case; the rest grows as their power 1.4.
 
 As the other complex preconditioners, it stops with a message on real problems

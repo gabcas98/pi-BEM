@@ -43,7 +43,7 @@ using namespace dealii;
  * kind, like a free surface with forward speed; nothing but the tolerance
  * separates it from a direct solver, and the iterations it needs do not grow
  * with the size of the problem. With a tolerance of 1e-3 a residual loses
- * two digits at each step.
+ * one or two digits at each step.
  *
  * The factors are in single precision. On a ship with its free surface and
  * 14,000 unknowns they take 0.18 GB instead of the 1.57 of the dense ones.
