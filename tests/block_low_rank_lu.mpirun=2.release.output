@@ -1,0 +1,10 @@
+
+DEAL::tolerance 0.00100000: the factors take less than half of the dense ones in single precision: yes
+DEAL::  residual after the preconditioner below 0.0200000: yes
+DEAL::  seven systems: converged yes, at most six steps yes, residuals below 1e-10 yes
+DEAL::  one at a time: the same solutions yes, in no fewer steps yes
+DEAL::tolerance 1.00000e-05: the factors take less than half of the dense ones in single precision: yes
+DEAL::  residual after the preconditioner below 0.000200000: yes
+DEAL::  seven systems: converged yes, at most six steps yes, residuals below 1e-10 yes
+DEAL::  one at a time: the same solutions yes, in no fewer steps yes
+DEAL::a right-hand side of zero: 0 steps, solution of norm 0.00000
