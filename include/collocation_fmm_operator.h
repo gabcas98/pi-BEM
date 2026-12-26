@@ -59,7 +59,7 @@ using namespace dealii;
  * within the reach of the quasi-singular rule, those of the rule the dense
  * assembly takes; the preconditioner of the collocation system is built on
  * it. It is two to three times larger than the corrections, and is kept only on
- * request: a preconditioner that takes whole rows, by matrix_row(), or the
+ * request: a preconditioner that takes whole rows, by matrix_rows(), or the
  * diagonal does without it.
  *
  * For the screened and the Helmholtz kernel the setup also sums the rows of
@@ -127,10 +127,8 @@ public:
         const TrilinosWrappers::MPI::Vector &phi,
         const TrilinosWrappers::MPI::Vector &dphi_dn) const;
 
-  /// The same for up to four pairs at once, dst[s] = N phi[s] - D
-  /// dphi_dn[s], such as the real and the imaginary part of a complex
-  /// problem: the direct interactions and the sums over the processes are
-  /// shared.
+  /// The same for some pairs at once, dst[s] = N phi[s] - D dphi_dn[s], such
+  /// as the real and the imaginary part of a complex problem.
   void
   vmult(
     const std::vector<TrilinosWrappers::MPI::Vector *>       &dst,
@@ -153,6 +151,24 @@ public:
                 const TrilinosWrappers::MPI::Vector &dphi_dn,
                 const TrilinosWrappers::MPI::Vector &dphi_dn_imag) const;
 
+  /**
+   * The product of the functions above for n_vectors pairs, on arrays: the
+   * values of phi and dphi_dn at all degrees of freedom, whole on every
+   * process, and in dst those of the own rows, in ascending order. The values
+   * of the vectors are side by side: that of the vector v at the entry i is at
+   * i * n_vectors + v. With the Helmholtz kernel the vectors are the real and
+   * the imaginary parts, one after the other. Collective.
+   *
+   * Sixteen vectors of the Laplace kernel take the time of four: a block
+   * solver, or right-hand sides that share the matrix, should come here with
+   * all of them.
+   */
+  void
+  vmult(const unsigned int         n_vectors,
+        const std::vector<double> &phi,
+        const std::vector<double> &dphi_dn,
+        std::vector<double>       &dst) const;
+
   /// The own row of i on the near band, if reinit() has kept it.
   NearRow
   band_row(const types::global_dof_index i) const;
@@ -163,19 +179,26 @@ public:
   diagonal(const types::global_dof_index i) const;
 
   /**
-   * The whole own row of i of N and of D, that of the products but for the
-   * truncation of the expansions: the regular rule on all cells, plus the
-   * corrections. The arrays are resized to all degrees of freedom; those of
-   * the imaginary parts are left empty unless the kernel is that of
-   * Helmholtz. It costs one kernel for every quadrature point, on this
-   * process alone.
+   * The whole own rows of N and of D with these indices, those of the
+   * products but for the truncation of the expansions: the regular rule on
+   * all cells, plus the corrections. The rows are one after the other, each
+   * on all degrees of freedom; the arrays of the imaginary parts are left
+   * empty unless the kernel is that of Helmholtz. They cost one kernel for
+   * every row and quadrature point, on this process alone, and those of the
+   * Laplace kernel come in groups of the width of the vectorization: better
+   * a multiple of it at once, of points near each other.
+   *
+   * With approximate, for a preconditioner, the Laplace kernel is integrated
+   * with a rule of fewer points, one more than the degree in each direction,
+   * on the cells at more than three diameters from the point.
    */
   void
-  matrix_row(const types::global_dof_index i,
-             std::vector<double>          &neumann,
-             std::vector<double>          &dirichlet,
-             std::vector<double>          &neumann_imag,
-             std::vector<double>          &dirichlet_imag) const;
+  matrix_rows(const std::vector<types::global_dof_index> &indices,
+              std::vector<double>                        &neumann,
+              std::vector<double>                        &dirichlet,
+              std::vector<double>                        &neumann_imag,
+              std::vector<double>                        &dirichlet_imag,
+              const bool approximate = false) const;
 
   /// The row sums of the double layer of the Laplace kernel with the rules
   /// of the operator, on the own rows, for the screened and the Helmholtz
@@ -205,7 +228,7 @@ private:
       std::vector<double>       neumann, dirichlet;
     };
 
-    static constexpr unsigned int rows_per_block = 64;
+    static constexpr unsigned int rows_per_block = 32;
 
     std::vector<Block> blocks;
 
@@ -229,10 +252,19 @@ private:
                  double            *neumann_imag,
                  double            *dirichlet_imag) const;
 
-  /// The corrections of N phi - D dphi_dn, row by own row, from the vectors
-  /// on all degrees of freedom.
-  std::vector<double>
-  near_products(const Vector<double> &phi, const Vector<double> &dphi_dn) const;
+  /// The point sums of the product, added to dst: of the Laplace kernel, and
+  /// of the other two.
+  void
+  add_laplace_products(const unsigned int         n_vectors,
+                       const std::vector<double> &phi,
+                       const std::vector<double> &dphi_dn,
+                       std::vector<double>       &dst) const;
+
+  void
+  add_other_products(const unsigned int         n_vectors,
+                     const std::vector<double> &phi,
+                     const std::vector<double> &dphi_dn,
+                     std::vector<double>       &dst) const;
 
   MPI_Comm mpi_communicator;
 
@@ -252,6 +284,21 @@ private:
   /// sums over j.
   FullMatrix<double>  shape;
   std::vector<double> shape_sums;
+
+  /// A rule on all cells: the points, the weights and the normals, cell by
+  /// cell, and the shape values at the reference points.
+  struct Rule
+  {
+    unsigned int              n_points = 0;
+    std::vector<Point<3>>     points;
+    std::vector<double>       JxW;
+    std::vector<Tensor<1, 3>> normals;
+    FullMatrix<double>        shape;
+  };
+  /// That of the cells far from the point of an approximate row, and the
+  /// centre and the diameter of the cells.
+  Rule                                     far_rule;
+  std::vector<std::pair<Point<3>, double>> cell_sizes;
 
   /// The quadrature points, then the support points as the targets.
   std::vector<Point<3>> points;

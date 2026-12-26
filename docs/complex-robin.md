@@ -476,8 +476,8 @@ number of processes (up to 125 on 1 and 425 on 3 at Ka = 15), and
 The near corrections and the near band are sparse rows of the operator itself,
 not Trilinos matrices: 20 bytes for every entry. The band is two to three times
 larger than the corrections and is kept only for the preconditioners built on
-it, not for `TwoLevel`. The log prints the memory of both on the line of the
-collocation FMM.
+it, not for `TwoLevel` or `BlockLowRank`. The log prints the memory of both on
+the line of the collocation FMM.
 
 The FMA of upstream (`BEMFMA` with its `_tbb` and
 `_omp` backends, `MultipoleExpansion`, `LocalExpansion`) has been removed;
@@ -533,6 +533,70 @@ whole system: `Linear solver = LU` is simpler. The preconditioner stops with a
 message on real problems, without ScaLAPACK, with elements that have no nodes
 at the vertices, and with Neumann conditions on the whole surface, where the
 matrix is singular.
+
+### Block low-rank LU and block GCR
+
+```text
+subsection BEMProblem<3>
+  set Solution method                 = FMA
+  set Preconditioner                  = BlockLowRank
+  set Block low-rank tolerance        = 1e-3
+  set Block low-rank size             = 0      # automatic
+  set Block solver relative tolerance = 1e-8
+end
+```
+
+`BlockLowRankLU` factorizes an approximation of the whole complex system, with
+the Robin coefficients, the constraints and the terms of a `RobinFluxOperator`,
+such as those of a free surface with forward speed. The unknowns are grouped in
+clusters of points; the blocks between two clusters are products of low rank,
+with an error of `Block low-rank tolerance` over the size of the rows, and so
+are those of the factors, in single precision. The matrix is never stored: its
+rows come 32 at a time, with a reduced quadrature rule on the cells farther than
+three diameters. The preconditioner makes no assumption on the equations, and a
+residual loses more than a digit at each step, whatever the size of the problem
+and the number of processes.
+
+`BlockGCR` solves several right-hand sides at once: each residual is minimized
+over the directions of all systems, and a product of the multipole method with
+16 real vectors costs about four times one with a single vector. The program
+collects the problems with the same matrix between two calls:
+
+```cpp
+bem_problem.begin_simultaneous_solutions();
+for (...)
+  bem_problem.solve(phi, phi_imag, dphi_dn, dphi_dn_imag, rhs, rhs_imag, ...);
+bem_problem.solve_simultaneously();
+bem_problem.get_simultaneous_solution(k, phi, phi_imag, dphi_dn, dphi_dn_imag);
+```
+
+With the other solvers each `solve()` still solves its own system, so that the
+same program works with all of them. A single `solve()` takes the same path with
+one system. A system is solved when its residual is below the larger one of
+`Solver / Tolerance` and of `Block solver relative tolerance` times its
+right-hand side; when ten steps take less than a digit away the solver stops
+with a message.
+
+On the seven potentials of a ship with forward speed (a DTMB 5415 model, order
+3 except in the first case; 10 processes, whole program, mesh and steady flow
+included; Intel Core Ultra X7 358H, 16 cores):
+
+| Unknowns | Dense LU | Peak memory | `BlockLowRank` | Peak memory | Steps |
+|---|---|---|---|---|---|
+| 14 001 (order 2) | 66 s | 9.0 GB | 13 s | 3.2 GB | 6 |
+| 14 802 | 72 s | 9.7 GB | 22 s | 3.5 GB | 7 |
+| 18 028 | 117 s | 13.1 GB | 30 s | 4.5 GB | 5 |
+| 21 790 | | | 35 s | 5.0 GB | 5 |
+| 26 218 | | | 41 s | 5.8 GB | 6 |
+| 40 240 | | | 67 s | 8.8 GB | 6 |
+| 76 402 | | | 194 s | 18.2 GB | 6 |
+
+The added mass and the damping are those of the LU up to 0.01%, the forces up to
+0.06%. The rows of the matrix take a time that grows with the square of the
+unknowns, 68 of the 194 s of the last case; the rest grows as their power 1.4.
+
+As the other complex preconditioners, it stops with a message on real problems
+and with Neumann conditions on the whole surface.
 
 ### Dense LU factorization of the complex system
 

@@ -160,7 +160,7 @@ set Solution method = FMA                                  # BEMProblem<3>
 
 set FMA Truncation Order = 8                               # FMA Params
 set Galerkin opening criterion = 0.4
-set Galerkin maximum points per leaf = 64
+set Galerkin maximum points per leaf = 0                   # automatic
 set Galerkin preconditioner truncation order = 2
 set Galerkin preconditioner opening criterion = 0.95
 set Galerkin preconditioner maximum points per leaf = 32
@@ -171,9 +171,14 @@ set Galerkin relaxed opening criterion = 0.6
 `FMA Truncation Order`, `Galerkin opening criterion` and `Galerkin maximum
 points per leaf` also set the collocation FMM (`CollocationFMMOperator`),
 despite their names; the other entries belong to the mixed Galerkin problem.
+With 0 points per leaf the solver chooses them: 64, but 128 for the collocation
+with the Laplace kernel, and 256 with `Preconditioner = BlockLowRank`, whose
+products act on several vectors at once.
 For complex collocation problems at `p = 2` and more, `Preconditioner =
 TwoLevel` in `BEMProblem<3>` takes fewer steps and less memory than the
-default ([complex-robin.md](complex-robin.md#two-level-preconditioner)).
+default ([complex-robin.md](complex-robin.md#two-level-preconditioner));
+`BlockLowRank`, for any degree and any condition, is faster still
+([complex-robin.md](complex-robin.md#block-low-rank-lu-and-block-gcr)).
 
 The order grows with the mesh unless `FMA truncation order from the mesh =
 false`: `FMA Truncation Order` is then the smallest order, and the solver

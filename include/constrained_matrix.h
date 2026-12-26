@@ -89,25 +89,15 @@ ConstrainedOperator<VEC, MATRIX>::vmult(VEC &dst, const VEC &src) const
   // the constraint rows read them from a copy of the whole vector.
   const Vector<double> loc_src(src);
 
-  // std::cout<<"in vector "<<std::endl;
-  // for (unsigned int i = 0; i < src.size(); i++)
-  //     if (src.locally_owned_elements().is_element(i))
-  //        std::cout<<i<<" ("<<this_mpi_process<<")  "<<loc_src(i)<<std::endl;
-
   matrix.vmult(dst, src);
 
-  for (unsigned int i = 0; i < src.size(); ++i)
-    if ((constraints.is_constrained(i)) &&
-        (src.locally_owned_elements().is_element(i)))
+  for (const auto i : src.locally_owned_elements())
+    if (constraints.is_constrained(i))
       {
         dst(i) += src(i) - dst(i);
-        const std::vector<std::pair<types::global_dof_index, double>> *entries =
-          constraints.get_constraint_entries(i);
-        for (unsigned int j = 0; j < entries->size(); ++j)
-          dst(i) -= (*entries)[j].second * loc_src((*entries)[j].first);
+        for (const auto &[j, weight] : *constraints.get_constraint_entries(i))
+          dst(i) -= weight * loc_src(j);
       }
-    else
-      dst(i) += 0.;
 
   dst.compress(VectorOperation::add);
 }

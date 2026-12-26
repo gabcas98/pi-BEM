@@ -71,11 +71,13 @@ BEMFMA<dim>::declare_parameters(ParameterHandler &prm)
       "and slower.");
     prm.declare_entry(
       "Galerkin maximum points per leaf",
-      "64",
-      Patterns::Integer(1),
+      "0",
+      Patterns::Integer(0),
       "Collocation and Galerkin FMM: largest number of points in a leaf of "
       "the octree (quadrature points, and the support points of the "
-      "collocation).");
+      "collocation). Zero for the default: 64, 128 for the collocation with "
+      "the Laplace kernel, and 256 if its systems are solved with "
+      "Preconditioner = BlockLowRank, many vectors at a time.");
     prm.declare_entry(
       "Galerkin dipole order increase",
       "2",

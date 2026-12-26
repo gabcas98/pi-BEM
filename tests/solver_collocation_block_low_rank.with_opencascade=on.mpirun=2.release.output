@@ -1,0 +1,6 @@
+
+DEAL::robin_residual: 9.9164e-06
+DEAL::few_block_steps: yes
+DEAL::BlockLowRank, three right-hand sides together: the solution times their factors yes
+DEAL::robin_residual: 2.12866e-05
+DEAL::ILU, three right-hand sides one at a time: the solution times their factors yes

@@ -120,6 +120,7 @@
 #include <string>
 
 #include "../include/bem_fma.h"
+#include "../include/block_low_rank_lu.h"
 #include "../include/cad_projectors.h"
 #include "../include/collocation_fmm_operator.h"
 #include "../include/collocation_panels.h"
@@ -184,6 +185,40 @@ public:
         const std::array<const Function<dim> *, 2> &dirichlet_gradients =
           {{nullptr, nullptr}},
         bool reset_matrix = true);
+
+  /**
+   * Complex problems with the same matrix, such as the potentials of a body
+   * that moves in waves, solved together: between
+   * begin_simultaneous_solutions() and solve_simultaneously() the calls of
+   * the complex solve() are collected, and the vectors they return have no
+   * solution yet; then get_simultaneous_solution() gives that of the call k.
+   * The problems must have the same types of nodes and the same coefficients
+   * a/b of the Robin condition; the data of the previous collection are lost.
+   *
+   * With Solution method = FMA and Preconditioner = BlockLowRank all systems
+   * are solved by one BlockGCR, in much less time than one by one; with the
+   * others each call solves its own system as usual, so that the program need
+   * not distinguish them. Collective.
+   */
+  void
+  begin_simultaneous_solutions();
+
+  void
+  solve_simultaneously();
+
+  void
+  get_simultaneous_solution(const unsigned int             k,
+                            TrilinosWrappers::MPI::Vector &phi,
+                            TrilinosWrappers::MPI::Vector &phi_imag,
+                            TrilinosWrappers::MPI::Vector &dphi_dn,
+                            TrilinosWrappers::MPI::Vector &dphi_dn_imag) const;
+
+  /// The number of calls of solve() since begin_simultaneous_solutions().
+  unsigned int
+  n_simultaneous_solutions() const
+  {
+    return complex_solutions.size();
+  }
 
   /// This function takes care of the proper initialization of all the elements
   /// needed by the bem problem class. Since we need to sum elements associated
@@ -515,6 +550,40 @@ public:
   /// of factorize_complex_system(). Collective.
   void
   assemble_two_level_preconditioner();
+
+  /// Preconditioner = BlockLowRank, for the complex collocation system
+  /// through the FMM: the LU factorization of the whole system in blocks of
+  /// low rank, with the error of Block low-rank tolerance. Kept as the
+  /// factors of factorize_complex_system(). Collective.
+  void
+  assemble_block_low_rank_preconditioner();
+
+  /// Whether the complex systems are those of solve_complex_solutions().
+  bool
+  solves_simultaneously() const;
+
+  /// Add to complex_solutions a problem with the current types of the nodes,
+  /// Robin coefficients and known terms, and the arguments of solve().
+  /// Collective.
+  void
+  add_complex_solution(const TrilinosWrappers::MPI::Vector &phi,
+                       const TrilinosWrappers::MPI::Vector &phi_imag,
+                       const TrilinosWrappers::MPI::Vector &dphi_dn,
+                       const TrilinosWrappers::MPI::Vector &dphi_dn_imag,
+                       const TrilinosWrappers::MPI::Vector &tmp_rhs,
+                       const TrilinosWrappers::MPI::Vector &tmp_rhs_imag);
+
+  /// Solve all problems of complex_solutions with BlockGCR and the block
+  /// low-rank factors. Collective.
+  void
+  solve_complex_solutions();
+
+  /// A function for the own rows of the complex collocation system with some
+  /// indices, one after the other, from the FMM operator, with fewer
+  /// quadrature points far from them: for a preconditioner. This one is
+  /// collective, the function is not.
+  BlockLowRankLU::RowsFunction
+  complex_system_rows() const;
 
   /// What the complex collocation matrix takes from the own rows besides the
   /// integral matrices: the types of the nodes, the Robin coefficients and
@@ -1269,10 +1338,31 @@ public:
 
   /// The preconditioners of the complex system through the FMM, of which one
   /// is in use, and the data it was built with, as dense_lu_data.
-  NearFieldPreconditioner near_field_preconditioner;
-  TwoLevelPreconditioner  two_level_preconditioner;
-  double                  two_level_robin_threshold;
-  std::vector<double>     fmm_preconditioner_data;
+  NearFieldPreconditioner        near_field_preconditioner;
+  TwoLevelPreconditioner         two_level_preconditioner;
+  double                         two_level_robin_threshold;
+  BlockLowRankLU                 block_low_rank_lu;
+  BlockLowRankLU::AdditionalData block_low_rank_data;
+
+  /// A complex problem to be solved with others.
+  struct ComplexSolution
+  {
+    /// The data and, in the end, the solution.
+    TrilinosWrappers::MPI::Vector phi, phi_imag, dphi_dn, dphi_dn_imag;
+    /// On the own rows: the known potential, the known part of the flux, c/b
+    /// on the Robin nodes, and the known terms of the constraints.
+    std::vector<std::complex<double>> known_phi, known_dphi_dn, robin_term,
+      inhomogeneity;
+  };
+  std::vector<ComplexSolution> complex_solutions;
+  bool                         collect_solutions               = false;
+  double                       block_solver_relative_tolerance = 0;
+  /// What the matrix takes from the first one: complex_system_data(), a/b, and
+  /// the constraints.
+  std::vector<double>                          complex_solutions_data;
+  std::array<TrilinosWrappers::MPI::Vector, 2> complex_solutions_robin_diagonal;
+  AffineConstraints<double>                    complex_solutions_constraints;
+  std::vector<double>                          fmm_preconditioner_data;
 
   /// The band of the collocation system on the near field of the FMM, for
   /// its preconditioner.

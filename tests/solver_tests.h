@@ -12,6 +12,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <regex>
@@ -51,7 +52,8 @@ namespace solver_tests
     {"steps", R"(Solve terminated at step (\d+))"},
     {"few_steps", R"(Solve terminated at step (\d+))"},
     {"thirty_steps", R"(Solve terminated at step (\d+))"},
-    {"few_iterations", R"(GMRES iterations: (\d+))"}};
+    {"few_iterations", R"(GMRES iterations: (\d+))"},
+    {"few_block_steps", R"(Block GCR: \d+ systems in (\d+) steps)"}};
 
   // Set every occurrence of a parameter; add it to BEMProblem<3>, or to
   // BoundaryConditions<3> for Errors, if the file does not have it.
@@ -92,11 +94,14 @@ namespace solver_tests
   // whether GMRES took at most three steps: with a dense factorization the
   // number itself changes with the rounding of the BLAS; thirty_steps the
   // same, at most thirty; few_iterations the same, at most five, for the
-  // mixed Galerkin problem, solved to 1e-12.
+  // mixed Galerkin problem, solved to 1e-12; few_block_steps the same, at most
+  // six, for the block GCR with the block low-rank factorization. `after` acts
+  // on the driver once it has run; it must not write to deallog.
   inline void
-  run(const std::string              &base,
-      const Settings                 &settings,
-      const std::vector<std::string> &names)
+  run(const std::string                      &base,
+      const Settings                         &settings,
+      const std::vector<std::string>         &names,
+      const std::function<void(Driver<3> &)> &after = {})
   {
     namespace fs        = std::filesystem;
     const bool root     = Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0;
@@ -106,7 +111,9 @@ namespace solver_tests
     };
     if (root)
       {
-        mpi_initlog();
+        // A test may run some cases.
+        if (!deallog.has_file())
+          mpi_initlog();
         for (const std::string name : {"sphere", "naca", "Color_1.iges"})
           add_link(suite + "/" + name, name);
         // The sphere in a box is read as ../grids/sphere_box_flipped_new,
@@ -133,6 +140,8 @@ namespace solver_tests
         ParameterAcceptor::initialize("parameters_bem_3.prm",
                                       "used_parameters_bem_3.prm");
         driver.run();
+        if (after)
+          after(driver);
       }
     catch (...)
       {
@@ -161,6 +170,8 @@ namespace solver_tests
           value = std::stoi(value) <= 30 ? "yes" : "no, " + value;
         if (name == "few_iterations" && value != "missing")
           value = std::stoi(value) <= 5 ? "yes" : "no, " + value;
+        if (name == "few_block_steps" && value != "missing")
+          value = std::stoi(value) <= 6 ? "yes" : "no, " + value;
         deallog << name << ": " << value << std::endl;
       }
   }

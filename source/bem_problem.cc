@@ -538,6 +538,7 @@ BEMProblem<3>::BEMProblem(ComputationalDomain<3> &comp_dom,
   , collocation_fmm(comm)
   , dense_lu(comm)
   , two_level_preconditioner(comm)
+  , block_low_rank_lu(comm)
 {
   // Only output on first processor.
   pcout.set_condition(this_mpi_process == 0);
@@ -562,6 +563,7 @@ BEMProblem<2>::BEMProblem(ComputationalDomain<2> &comp_dom,
   , collocation_fmm(comm)
   , dense_lu(comm)
   , two_level_preconditioner(comm)
+  , block_low_rank_lu(comm)
 {
   // Only output on first processor.
   pcout.set_condition(this_mpi_process == 0);
@@ -947,6 +949,7 @@ BEMProblem<dim>::reinit()
   dense_lu.clear();
   near_field_preconditioner.clear();
   two_level_preconditioner.clear();
+  block_low_rank_lu.clear();
 
   dirichlet_nodes.reinit(this_cpu_set, mpi_communicator);
   neumann_nodes.reinit(this_cpu_set, mpi_communicator);
@@ -1161,11 +1164,23 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
                     "ILU",
                     Patterns::Selection(
                       "None|ILU|AMG|Jacobi|BlockJacobi|PatchSchwarz|"
-                      "Calderon|CalderonDual|TwoLevel"));
+                      "Calderon|CalderonDual|TwoLevel|BlockLowRank"));
 
   // Preconditioner = TwoLevel: all nodes are coarse on the cells where the
   // Robin coefficient |a/b| times the diameter of the cell exceeds it.
   prm.declare_entry("Two-level Robin threshold", "2.0", Patterns::Double(0.0));
+
+  // Preconditioner = BlockLowRank: the error of the blocks over the size of
+  // the rows, and the largest number of unknowns of a block; with zero, twice
+  // the square root of the number of unknowns.
+  prm.declare_entry("Block low-rank tolerance", "1e-3", Patterns::Double(0.0));
+  prm.declare_entry("Block low-rank size", "0", Patterns::Integer(0));
+  // The complex systems with this preconditioner are also solved when their
+  // residual is this times the right-hand side: below it the multipole method
+  // has nothing more to give.
+  prm.declare_entry("Block solver relative tolerance",
+                    "1e-8",
+                    Patterns::Double(0.0));
 
   prm.declare_entry("Calderon stabilization", "1.0", Patterns::Double(0.0));
   prm.declare_entry("Calderon dual bubble scaling",
@@ -1648,8 +1663,12 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
 
   linear_solver = prm.get("Linear solver");
 
-  dense_lu_single_precision = prm.get("Dense LU precision") == "single";
-  two_level_robin_threshold = prm.get_double("Two-level Robin threshold");
+  dense_lu_single_precision      = prm.get("Dense LU precision") == "single";
+  two_level_robin_threshold      = prm.get_double("Two-level Robin threshold");
+  block_low_rank_data.tolerance  = prm.get_double("Block low-rank tolerance");
+  block_low_rank_data.block_size = prm.get_integer("Block low-rank size");
+  block_solver_relative_tolerance =
+    prm.get_double("Block solver relative tolerance");
 
   mumps_ordering = prm.get("MUMPS ordering");
 
@@ -1810,14 +1829,16 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
                              "conjugate gradient path requires Boundary "
                              "integral formulation = galerkin."));
     }
-  if (preconditioner_type == "TwoLevel")
+  if (preconditioner_type == "TwoLevel" ||
+      preconditioner_type == "BlockLowRank")
     {
       AssertThrow(dim == 3 && boundary_integral_formulation == "collocation" &&
                     solution_method == "FMA",
-                  ExcMessage("Preconditioner = TwoLevel is that of the "
-                             "collocation through the FMM (Solution method = "
-                             "FMA), in 3D."));
-      AssertThrow(DenseComplexLU::is_available(),
+                  ExcMessage("Preconditioner = " + preconditioner_type +
+                             " is that of the collocation through the FMM "
+                             "(Solution method = FMA), in 3D."));
+      AssertThrow(preconditioner_type != "TwoLevel" ||
+                    DenseComplexLU::is_available(),
                   ExcMessage("Preconditioner = TwoLevel needs a deal.II "
                              "configured with ScaLAPACK."));
     }
@@ -5151,10 +5172,12 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
         // From the right: the tolerance is that of the residual itself.
         SolverGMRES<TrilinosWrappers::MPI::Vector>::AdditionalData(100, true));
       AssertThrow(dim == 3, ExcMessage("FMA only works in 3D"));
-      AssertThrow(preconditioner_type != "TwoLevel",
-                  ExcMessage("Preconditioner = TwoLevel is for the complex "
-                             "problems (Driver / Complex components); use ILU "
-                             "or AMG for the real ones."));
+      AssertThrow(preconditioner_type != "TwoLevel" &&
+                    preconditioner_type != "BlockLowRank",
+                  ExcMessage("Preconditioner = " + preconditioner_type +
+                             " is for the complex problems (Driver / Complex "
+                             "components); use ILU or AMG for the real "
+                             "ones."));
 
       TrilinosWrappers::PreconditionBase &fma_preconditioner =
         assemble_fmm_preconditioner();
@@ -5213,6 +5236,21 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
                               const TrilinosWrappers::MPI::Vector &tmp_rhs,
                               const TrilinosWrappers::MPI::Vector &tmp_rhs_imag)
 {
+  if (solves_simultaneously())
+    {
+      if (!collect_solutions)
+        complex_solutions.clear();
+      add_complex_solution(
+        phi, phi_imag, dphi_dn, dphi_dn_imag, tmp_rhs, tmp_rhs_imag);
+      if (!collect_solutions)
+        {
+          solve_complex_solutions();
+          get_simultaneous_solution(0, phi, phi_imag, dphi_dn, dphi_dn_imag);
+          complex_solutions.clear();
+        }
+      return;
+    }
+
   Teuchos::TimeMonitor LocalTimer(*LacSolveTime);
 
   SolverGMRES<TrilinosWrappers::MPI::BlockVector> solver(
@@ -5588,11 +5626,13 @@ BEMProblem<dim>::solve(
               ExcMessage("Linear solver = LU: with Neumann conditions on the "
                          "whole surface the potential is defined up to a "
                          "constant and the matrix is singular; use GMRES."));
-  AssertThrow(preconditioner_type != "TwoLevel" || can_determine_phi,
-              ExcMessage("Preconditioner = TwoLevel: with Neumann conditions "
-                         "on the whole surface the potential is defined up to "
-                         "a constant and the coarse matrix is singular; use "
-                         "ILU."));
+  AssertThrow((preconditioner_type != "TwoLevel" &&
+               preconditioner_type != "BlockLowRank") ||
+                can_determine_phi,
+              ExcMessage("Preconditioner = " + preconditioner_type +
+                         ": with Neumann conditions on the whole surface the "
+                         "potential is defined up to a constant and the "
+                         "matrix is singular; use ILU."));
 
   if (reset_matrix)
     {
@@ -5607,6 +5647,9 @@ BEMProblem<dim>::solve(
     }
 
   solve_system(phi, phi_imag, dphi_dn, dphi_dn_imag, tmp_rhs, tmp_rhs_imag);
+  if (collect_solutions && !solves_simultaneously())
+    complex_solutions.push_back(
+      {phi, phi_imag, dphi_dn, dphi_dn_imag, {}, {}, {}, {}});
 }
 
 
@@ -5636,12 +5679,19 @@ BEMProblem<dim>::compute_constraints(
 
   // We need both the normal vector and surface gradients to apply correctly
   // dirichlet-dirichlet double node constraints. compute_normals();
-  compute_surface_gradients(tmp_rhs);
+  // Without Dirichlet nodes they are not used, and the output has zeros.
+  const bool has_dirichlet_nodes = dirichlet_nodes.linfty_norm() > 0;
+  if (has_dirichlet_nodes)
+    compute_surface_gradients(tmp_rhs);
+  else
+    get_vector_surface_gradients_solution().reinit(vector_this_cpu_set,
+                                                   mpi_communicator);
 
   // communication is needed here: there is one matrix per process: thus the
   // vector needed to set inhomogeneities has to be copied locally
-  Vector<double> localized_surface_gradients(
-    get_vector_surface_gradients_solution());
+  Vector<double> localized_surface_gradients;
+  if (has_dirichlet_nodes)
+    localized_surface_gradients = get_vector_surface_gradients_solution();
   Vector<double> localized_normals(vector_normals_solution);
   Vector<double> localized_dirichlet_nodes(dirichlet_nodes);
   Vector<double> localized_neumann_nodes(neumann_nodes);
@@ -6004,7 +6054,8 @@ BEMProblem<dim>::setup_collocation_fmm()
       LaplaceFMM::AdditionalData data;
       data.order               = fmm_truncation_order();
       data.theta               = fma.opening_criterion();
-      data.max_points_per_leaf = fma.points_per_leaf();
+      data.max_points_per_leaf = fma.points_per_leaf(
+        kernel_type != "laplace" ? 64 : (solves_simultaneously() ? 256 : 128));
       data.kappa      = kernel_type == "screened" ? screened_kappa : 0.;
       data.wavenumber = kernel_type == "helmholtz" ? helmholtz_wavenumber : 0.;
       pcout << "Setting up the collocation FMM: order " << data.order
@@ -6044,7 +6095,10 @@ BEMProblem<dim>::setup_collocation_fmm()
         },
         data,
         // The other preconditioners are built on the band.
-        preconditioner_type != "TwoLevel");
+        preconditioner_type != "TwoLevel" &&
+          preconditioner_type != "BlockLowRank");
+      // The rules on the cells take much more memory than the rows.
+      collocation_panels.clear();
       if (kernel_type != "laplace")
         {
           laplace_alpha = collocation_fmm.laplace_neumann_row_sums();
@@ -6302,43 +6356,14 @@ BEMProblem<dim>::assemble_two_level_preconditioner()
               additional_nodes[j] = true;
         }
 
-      std::vector<double> neumann, dirichlet, neumann_imag, dirichlet_imag;
+      const auto rows = complex_system_rows();
       two_level_preconditioner.initialize(
         dh,
         additional_nodes,
         this_cpu_set,
         dense_lu_single_precision,
         [&](const types::global_dof_index      i,
-            std::vector<std::complex<double>> &row) {
-          if (constraints.is_constrained(i))
-            {
-              row[i] = 1.;
-              for (const auto &entry : *constraints.get_constraint_entries(i))
-                row[entry.first] -= entry.second;
-              return;
-            }
-          collocation_fmm.matrix_row(
-            i, neumann, dirichlet, neumann_imag, dirichlet_imag);
-          const bool helmholtz = !neumann_imag.empty();
-          for (types::global_dof_index j = 0; j < row.size(); ++j)
-            row[j] = column.entry(
-              j,
-              std::complex<double>(neumann[j],
-                                   helmholtz ? neumann_imag[j] : 0.),
-              std::complex<double>(dirichlet[j],
-                                   helmholtz ? dirichlet_imag[j] : 0.));
-          if (dirichlet_nodes(i) != 1)
-            row[i] += double(alpha(i));
-          if (robin_flux_operator)
-            {
-              std::vector<std::complex<double>> single_layer(row.size());
-              for (types::global_dof_index j = 0; j < row.size(); ++j)
-                single_layer[j] =
-                  std::complex<double>(dirichlet[j],
-                                       helmholtz ? dirichlet_imag[j] : 0.);
-              robin_flux_operator->subtract_transposed(row, single_layer);
-            }
-        },
+            std::vector<std::complex<double>> &row) { rows({i}, row); },
         [&](const types::global_dof_index i) {
           const auto [neumann_ii, dirichlet_ii] = collocation_fmm.diagonal(i);
           std::complex<double> entry =
@@ -6356,6 +6381,101 @@ BEMProblem<dim>::assemble_two_level_preconditioner()
             << dh.n_dofs() << ", factors of " << 1e-9 * memory << " GB ("
             << (dense_lu_single_precision ? "single" : "double")
             << " precision), " << timer.wall_time() << " s" << std::endl;
+    }
+}
+
+
+
+template <int dim>
+BlockLowRankLU::RowsFunction
+BEMProblem<dim>::complex_system_rows() const
+{
+  AssertThrow(dim == 3, ExcNotImplemented());
+  const ComplexSystemColumns column(dirichlet_nodes,
+                                    robin_nodes,
+                                    robin_matrix_diagonal,
+                                    robin_matrix_diagonal_imag);
+  return [this, column](const std::vector<types::global_dof_index> &indices,
+                        std::vector<std::complex<double>>          &rows) {
+    const std::size_t n = dh.n_dofs();
+    AssertDimension(rows.size(), indices.size() * n);
+    std::vector<double> neumann, dirichlet, neumann_imag, dirichlet_imag;
+    collocation_fmm.matrix_rows(
+      indices, neumann, dirichlet, neumann_imag, dirichlet_imag, true);
+    const bool                        helmholtz = !neumann_imag.empty();
+    std::vector<std::complex<double>> single_layers(
+      robin_flux_operator ? rows.size() : 0);
+    for (std::size_t r = 0; r < indices.size(); ++r)
+      if (!constraints.is_constrained(indices[r]))
+        {
+          for (std::size_t j = 0, k = r * n; j < n; ++j, ++k)
+            {
+              const std::complex<double> d(dirichlet[k],
+                                           helmholtz ? dirichlet_imag[k] : 0.);
+              rows[k] =
+                column.entry(j,
+                             std::complex<double>(neumann[k],
+                                                  helmholtz ? neumann_imag[k] :
+                                                              0.),
+                             d);
+              if (robin_flux_operator)
+                single_layers[k] = d;
+            }
+          if (dirichlet_nodes(indices[r]) != 1)
+            rows[r * n + indices[r]] += double(alpha(indices[r]));
+        }
+    if (robin_flux_operator)
+      robin_flux_operator->subtract_transposed(rows,
+                                               single_layers,
+                                               indices.size());
+    for (std::size_t r = 0; r < indices.size(); ++r)
+      if (constraints.is_constrained(indices[r]))
+        {
+          const auto row = rows.begin() + r * n;
+          std::fill(row, row + n, std::complex<double>());
+          row[indices[r]] = 1.;
+          for (const auto &entry :
+               *constraints.get_constraint_entries(indices[r]))
+            row[entry.first] -= entry.second;
+        }
+  };
+}
+
+
+
+template <int dim>
+void
+BEMProblem<dim>::assemble_block_low_rank_preconditioner()
+{
+  if constexpr (dim == 3)
+    {
+      const std::vector<double> data = complex_system_data();
+      const bool                changed =
+        Utilities::MPI::max((data != fmm_preconditioner_data) ? 1u : 0u,
+                            mpi_communicator) > 0;
+      if (block_low_rank_lu.is_factorized() && !changed)
+        return;
+
+      Timer                 timer(mpi_communicator, true);
+      std::vector<Point<3>> points(dh.n_dofs());
+      DoFTools::map_dofs_to_support_points(*mapping, dh, points);
+      block_low_rank_lu.factorize(this_cpu_set,
+                                  points,
+                                  complex_system_rows(),
+                                  block_low_rank_data);
+      fmm_preconditioner_data = data;
+      timer.stop();
+
+      const BlockLowRankLU::Statistics &statistics =
+        block_low_rank_lu.get_statistics();
+      pcout << "Block low-rank LU: " << dh.n_dofs() << " unknowns in "
+            << statistics.n_clusters << " clusters, rank "
+            << statistics.mean_rank << " (at most " << statistics.largest_rank
+            << "), " << statistics.n_dense << " dense blocks, "
+            << 1e-9 * statistics.memory << " GB, " << timer.wall_time()
+            << " s (rows " << statistics.rows << ", compression "
+            << statistics.compression << ", factorization "
+            << statistics.factorization << ")" << std::endl;
     }
 }
 

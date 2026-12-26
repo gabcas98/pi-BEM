@@ -97,11 +97,12 @@ public:
     return galerkin_opening_criterion;
   }
 
-  /// Largest number of points in a leaf of the octree.
+  /// Largest number of points in a leaf of the octree; `automatic` if the
+  /// parameter is zero.
   unsigned int
-  points_per_leaf() const
+  points_per_leaf(const unsigned int automatic = 64) const
   {
-    return galerkin_points_per_leaf;
+    return galerkin_points_per_leaf > 0 ? galerkin_points_per_leaf : automatic;
   }
 
   /// Increase of the truncation order for the dipole sums of the mixed
@@ -150,7 +151,7 @@ private:
   unsigned int trunc_order                             = 6;
   bool         trunc_order_from_mesh                   = true;
   double       galerkin_opening_criterion              = 0.5;
-  unsigned int galerkin_points_per_leaf                = 64;
+  unsigned int galerkin_points_per_leaf                = 0;
   unsigned int galerkin_dipole_order_increase          = 2;
   unsigned int galerkin_preconditioner_order           = 0;
   double       galerkin_preconditioner_theta           = 0.;
