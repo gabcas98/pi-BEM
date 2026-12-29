@@ -81,8 +81,8 @@ Every upstream feature remains available.
 ### Galerkin quadrature
 
 - **Singular pairs.** Pairs that share a cell, an edge or a vertex use
-  Sauter–Schwab rules, with iterated Duffy as an alternative. Pairs that do
-  not touch but are close are subdivided recursively.
+  Sauter–Schwab rules. Pairs that do not touch but are close are subdivided
+  recursively.
 - **Raised orders.** Four kinds of pairs can take a higher order:
   - *folded* pairs, which have nearly opposite normals, as at a trailing
     edge;
@@ -497,9 +497,11 @@ The Doxygen documentation is generated from `docs/Doxyfile`.
 - **Several potentials with FMM in the Dirichlet problem.** The FMM is set
   up again for each component. Most of that time is the near field of the
   double layer of the new datum, which each datum needs anyway.
-- **Removed research variants.** Their parameters are still read, so that
-  older parameter files run. A file that selects one of them stops with a
-  message.
+- **Older parameter files.** 59 parameters, most of them of research
+  variants already removed, are gone since December 2026, and a file that
+  names one stops with a message. `scripts/remove_old_parameters.py` deletes
+  them from a file
+  ([docs/settings.md](docs/settings.md#parameter-files-of-older-versions)).
 
 ## Notice to developers
 

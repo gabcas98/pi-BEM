@@ -120,31 +120,6 @@ ComputationalDomain<dim>::declare_parameters(ParameterHandler &prm)
                     "false",
                     Patterns::Bool());
 
-  // A refinement concentrated on a curved line leaves cells much longer
-  // than their neighbours across it, and the Galerkin solution deteriorates
-  // where the size jumps. With a positive ratio, after the curvature
-  // refinement every cell longer than the ratio times a neighbour across a
-  // face, both measured across that face, is cut in that direction, until
-  // no cell is. Only neighbours of the same material count: across an edge
-  // between two surfaces the lengths are measured in different directions
-  // (along the span on one side, through the thickness on the other).
-  prm.declare_entry("Curvature refinement grading ratio",
-                    "0",
-                    Patterns::Double(0.));
-
-  // The anisotropic curvature refinement makes the cells across a curved
-  // line thin; with this option they are then cut along their longer
-  // direction until no aspect ratio exceeds Max aspect ratio, as the input
-  // grid is before the curvature refinement.
-  prm.declare_entry("Aspect ratio reduction after curvature refinement",
-                    "false",
-                    Patterns::Bool());
-
-  // Before the global refinement, the coarse side of every hanging node is
-  // cut across the edge that holds it, cycle after cycle, until the mesh has
-  // no hanging node; the global refinements keep it so.
-  prm.declare_entry("Remove hanging nodes", "false", Patterns::Bool());
-
   // After the global refinement, the cells with a vertex on an edge of the
   // surface, a boundary face of the triangulation where two CAD surfaces
   // meet, are refined, this many times: a geometric grading towards the
@@ -182,15 +157,6 @@ ComputationalDomain<dim>::declare_parameters(ParameterHandler &prm)
                     Patterns::List(Patterns::Integer(0)));
 
   prm.declare_entry("Extra refinement cycles", "0", Patterns::Integer(0));
-
-  // A second set, refined after the first with its own number of cycles, so
-  // that two surfaces can be brought to different resolutions: for instance
-  // the sides of a box and a body facing it.
-  prm.declare_entry("Additional refinement material ids",
-                    "",
-                    Patterns::List(Patterns::Integer(0)));
-
-  prm.declare_entry("Additional refinement cycles", "0", Patterns::Integer(0));
 
   // Graded refinement drives the cell size by distance from a focus point
   // rather than refining uniformly, so that the far field, where the flux is
@@ -297,15 +263,6 @@ ComputationalDomain<dim>::parse_parameters(ParameterHandler &prm)
       extra_refinement_material_ids.insert(
         static_cast<types::material_id>(Utilities::string_to_int(id)));
 
-  additional_refinement_cycles =
-    prm.get_integer("Additional refinement cycles");
-  additional_refinement_material_ids.clear();
-  for (const auto &id : Utilities::split_string_list(
-         prm.get("Additional refinement material ids")))
-    if (!id.empty())
-      additional_refinement_material_ids.insert(
-        static_cast<types::material_id>(Utilities::string_to_int(id)));
-
   graded_refinement_material_ids.clear();
   for (const auto &id :
        Utilities::split_string_list(prm.get("Graded refinement material ids")))
@@ -348,11 +305,6 @@ ComputationalDomain<dim>::parse_parameters(ParameterHandler &prm)
     prm.get_integer("Maximum number of curvature adaptive refinement cycles");
   anisotropic_curvature_refinement =
     prm.get_bool("Anisotropic curvature refinement");
-  curvature_refinement_grading =
-    prm.get_double("Curvature refinement grading ratio");
-  aspect_ratio_after_curvature_refinement =
-    prm.get_bool("Aspect ratio reduction after curvature refinement");
-  remove_hanging_nodes        = prm.get_bool("Remove hanging nodes");
   edge_refinement_cycles      = prm.get_integer("Edge refinement cycles");
   curvature_refinement_cycles = prm.get_integer("Curvature refinement cycles");
   curvature_refinement_angle  = prm.get_double("Curvature refinement angle");
@@ -1380,111 +1332,6 @@ ComputationalDomain<3>::refine_and_resize_by_cad_projections(double max_tol)
           make_edges_conformal();
           cycles_counter++;
         }
-
-      if (curvature_refinement_grading > 0)
-        {
-          // Two faces of cells of one material are neighbours when they lie
-          // on one line and overlap; a cell is cut across a face when it is
-          // longer across it than the ratio times the neighbour across the
-          // matching face. The coarse
-          // mesh has a few hundred cells, so the pairs are simply all
-          // compared.
-          for (unsigned int pass = 0; pass < 20; ++pass)
-            {
-              std::vector<Triangulation<2, 3>::active_cell_iterator> cells;
-              for (const auto &cell : tria.active_cell_iterators())
-                cells.push_back(cell);
-              unsigned int n_cut = 0;
-              for (const auto &cell : cells)
-                {
-                  bool cut[2] = {false, false};
-                  for (unsigned int f = 0; f < 4; ++f)
-                    {
-                      const Point<3>     a           = cell->face(f)->vertex(0);
-                      const Point<3>     b           = cell->face(f)->vertex(1);
-                      const Tensor<1, 3> ab          = b - a;
-                      const double       length      = ab.norm();
-                      const double       tolerance_f = 1e-6 * length;
-                      for (const auto &other : cells)
-                        {
-                          if (other == cell ||
-                              other->material_id() != cell->material_id())
-                            continue;
-                          for (unsigned int g = 0; g < 4; ++g)
-                            {
-                              const Point<3> c = other->face(g)->vertex(0);
-                              const Point<3> d = other->face(g)->vertex(1);
-                              // Collinear: both ends of the other face on
-                              // the line of this one.
-                              const auto off_line = [&](const Point<3> &p) {
-                                const Tensor<1, 3> ap = p - a;
-                                return (ap - (ap * ab) / (length * length) * ab)
-                                         .norm() > tolerance_f;
-                              };
-                              if (off_line(c) || off_line(d))
-                                continue;
-                              // Overlapping with a positive length.
-                              const double tc =
-                                (c - a) * ab / (length * length);
-                              const double td =
-                                (d - a) * ab / (length * length);
-                              const double overlap =
-                                std::min(1., std::max(tc, td)) -
-                                std::max(0., std::min(tc, td));
-                              if (overlap <= 1e-6)
-                                continue;
-                              if (cell->extent_in_direction(f / 2) >
-                                  curvature_refinement_grading *
-                                    other->extent_in_direction(g / 2) *
-                                    (1 + 1e-6))
-                                cut[f / 2] = true;
-                            }
-                        }
-                    }
-                  if (cut[0] && cut[1])
-                    cell->set_refine_flag();
-                  else if (cut[0] || cut[1])
-                    cell->set_refine_flag(
-                      RefinementCase<2>::cut_axis(cut[0] ? 0 : 1));
-                  if (cut[0] || cut[1])
-                    ++n_cut;
-                }
-              pcout << "Curvature refinement grading pass " << pass << " ("
-                    << n_cut << ")" << endl;
-              if (n_cut == 0)
-                break;
-              tria.execute_coarsening_and_refinement();
-              make_edges_conformal();
-            }
-        }
-
-      if (aspect_ratio_after_curvature_refinement)
-        for (unsigned int cycle = 0; cycle < 10; ++cycle)
-          {
-            // As the aspect ratio reduction of the input grid above.
-            unsigned int n_cut = 0;
-            for (const auto &cell : tria.active_cell_iterators())
-              {
-                const unsigned int longer =
-                  cell->extent_in_direction(0) < cell->extent_in_direction(1) ?
-                    1 :
-                    0;
-                if (cell->extent_in_direction(longer) >
-                    max_element_aspect_ratio *
-                      cell->extent_in_direction(1 - longer))
-                  {
-                    cell->set_refine_flag(RefinementCase<2>::cut_axis(longer));
-                    ++n_cut;
-                  }
-              }
-            pcout << "Aspect ratio reduction after the curvature refinement, "
-                     "cycle "
-                  << cycle << " (" << n_cut << ")" << endl;
-            if (n_cut == 0)
-              break;
-            tria.execute_coarsening_and_refinement();
-            make_edges_conformal();
-          }
     }
 }
 
@@ -1502,37 +1349,6 @@ void
 ComputationalDomain<dim>::refine_and_resize_by_level(
   const unsigned int refinement_level)
 {
-  // A face with children is the edge of a hanging node: its cell is cut
-  // across that face (faces 0 and 1 run along the second direction, 2 and 3
-  // along the first), which moves the hanging nodes to the opposite face,
-  // until they reach cells that are as fine.
-  if (remove_hanging_nodes)
-    for (unsigned int cycle = 0; cycle < 50; ++cycle)
-      {
-        unsigned int n_cut = 0;
-        for (const auto &cell : tria.active_cell_iterators())
-          {
-            bool cut[2] = {false, false};
-            for (const unsigned int f : cell->face_indices())
-              if (!cell->at_boundary(f) && cell->face(f)->has_children())
-                cut[f < 2 ? 1 : 0] = true;
-            if (cut[0] || cut[1])
-              {
-                cell->set_refine_flag(
-                  cut[0] && cut[1] ?
-                    RefinementCase<2>(RefinementCase<2>::isotropic_refinement) :
-                    RefinementCase<2>::cut_axis(cut[0] ? 0 : 1));
-                ++n_cut;
-              }
-          }
-        pcout << "Removing hanging nodes, cycle " << cycle << " (" << n_cut
-              << ")" << endl;
-        if (n_cut == 0)
-          break;
-        tria.execute_coarsening_and_refinement();
-        make_edges_conformal();
-      }
-
   if (input_grid_name == "../grids/sphere_box_flipped" ||
       input_grid_name == "../grids/sphere_box_flipped_double_nodes" ||
       input_grid_name == "../grids/sphere_box_flipped_new")
@@ -1711,16 +1527,12 @@ ComputationalDomain<dim>::refine_and_resize_by_level(
   // connected components keeps the mesh conforming anyway, and where it does
   // not, the discontinuous trace space carries no hanging-node constraints and
   // the panel-pair integrator handles non-conforming edges.
-  const auto refine_materials =
-    [&](const std::set<types::material_id> &material_ids,
-        const unsigned int                  cycles,
-        const std::string                  &name) {
-      if (cycles == 0 || material_ids.empty())
-        return;
-      for (unsigned int step = 0; step < cycles; ++step)
+  if (extra_refinement_cycles > 0 && !extra_refinement_material_ids.empty())
+    {
+      for (unsigned int step = 0; step < extra_refinement_cycles; ++step)
         {
-          for (auto cell = tria.begin_active(); cell != tria.end(); ++cell)
-            if (material_ids.count(cell->material_id()) > 0)
+          for (const auto &cell : tria.active_cell_iterators())
+            if (extra_refinement_material_ids.count(cell->material_id()) > 0)
               cell->set_refine_flag();
           tria.prepare_coarsening_and_refinement();
           tria.execute_coarsening_and_refinement();
@@ -1729,21 +1541,16 @@ ComputationalDomain<dim>::refine_and_resize_by_level(
       std::map<types::material_id, unsigned int> cells_per_material;
       for (const auto &cell : tria.active_cell_iterators())
         ++cells_per_material[cell->material_id()];
-      pcout << name << " refinement: " << cycles << " cycle(s) on material ids";
-      for (const auto id : material_ids)
+      pcout << "Extra refinement: " << extra_refinement_cycles
+            << " cycle(s) on material ids";
+      for (const auto id : extra_refinement_material_ids)
         pcout << " " << static_cast<unsigned int>(id);
       pcout << "; cells per material:";
       for (const auto &entry : cells_per_material)
         pcout << " " << static_cast<unsigned int>(entry.first) << "="
               << entry.second;
       pcout << std::endl;
-    };
-  refine_materials(extra_refinement_material_ids,
-                   extra_refinement_cycles,
-                   "Extra");
-  refine_materials(additional_refinement_material_ids,
-                   additional_refinement_cycles,
-                   "Additional");
+    }
 
   // Graded refinement. The flux on a face looking at a nearby body varies on a
   // scale set by the distance from the point of closest approach, so a target

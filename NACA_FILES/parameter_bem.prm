@@ -7,10 +7,6 @@ subsection BEMFMA<3>
   subsection FMA Params
     set FMA Truncation Order = 6
   end
-  subsection Octree Params
-    set Maximum Number of Collocation Points per Childless Block = 20
-    set Number of Octree Levels                                  = 10
-  end
 end
 subsection BEMProblem<3>
   set Continuos gradient across edges = true

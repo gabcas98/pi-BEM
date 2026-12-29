@@ -236,7 +236,6 @@ GalerkinPanelPairIntegrator<spacedim>::GalerkinPanelPairIntegrator(
   const FiniteElement<spacedim - 1, spacedim> &finite_element,
   const GalerkinSingularQuadrature             singular_quadrature,
   const unsigned int                           singular_order,
-  const unsigned int                           duffy_outer_subdivisions,
   const double                                 near_singular_distance_ratio,
   const unsigned int                           near_singular_maximum_depth,
   const unsigned int                           near_singular_quadrature_order)
@@ -244,16 +243,12 @@ GalerkinPanelPairIntegrator<spacedim>::GalerkinPanelPairIntegrator(
   , finite_element(finite_element)
   , singular_quadrature(singular_quadrature)
   , singular_order(singular_order)
-  , duffy_outer_subdivisions(duffy_outer_subdivisions)
   , near_singular_distance_ratio(near_singular_distance_ratio)
   , near_singular_maximum_depth(near_singular_maximum_depth)
   , near_singular_quadrature_order(near_singular_quadrature_order)
   , near_singular_pairs(0)
   , near_singular_leaves(0)
-{
-  AssertThrow(duffy_outer_subdivisions > 0,
-              ExcMessage("Duffy outer subdivisions must be positive."));
-}
+{}
 
 
 template <int spacedim>

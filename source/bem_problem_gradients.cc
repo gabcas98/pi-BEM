@@ -734,19 +734,14 @@ BEMProblem<dim>::compute_gradients_hypersingular_weak(
       std::vector<Vector<double>> adjoint_moments(
         dh.get_triangulation().n_active_cells());
       {
-        const GalerkinSingularQuadrature singular_strategy =
-          galerkin_singular_quadrature == "iterated_duffy" ?
-            GalerkinSingularQuadrature::iterated_duffy :
-            GalerkinSingularQuadrature::sauter_schwab;
         const char *ratio_env = std::getenv("PIBEM_HW_PAIR_RATIO");
         const char *depth_env = std::getenv("PIBEM_HW_PAIR_DEPTH");
         const char *order_env = std::getenv("PIBEM_HW_PAIR_ORDER");
         GalerkinPanelPairIntegrator<3> integrator(
           *mapping,
           *fe,
-          singular_strategy,
+          GalerkinSingularQuadrature::sauter_schwab,
           galerkin_singular_quadrature_order,
-          galerkin_duffy_outer_subdivisions,
           ratio_env != nullptr ? std::atof(ratio_env) :
                                  galerkin_near_singular_distance_ratio,
           // The kernel of K' is as sharp as the gap near a contact; the
@@ -757,7 +752,7 @@ BEMProblem<dim>::compute_gradients_hypersingular_weak(
           order_env != nullptr ? std::atoi(order_env) :
                                  galerkin_near_singular_quadrature_order);
         integrator.set_screening(galerkin_screening());
-        integrator.set_light_geometry(galerkin_light_geometry);
+        integrator.set_light_geometry(true);
         integrator.set_folded_singular_order(
           galerkin_folded_singular_quadrature_order);
         integrator.set_material_singular_order(

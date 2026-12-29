@@ -29,11 +29,6 @@ telles_quadrature(const std::function<Point<3>(const Point<2> &)> &position,
                   const unsigned int quadrature_order,
                   const int          alpha = 1);
 
-Quadrature<2>
-nested_quasi_singular_quadrature(const Point<2>    &ref_qsing,
-                                 const unsigned int quadrature_order,
-                                 const unsigned int subdivision_levels);
-
 Quadrature<1>
 telles_quadrature(const typename DoFHandler<1, 2>::active_cell_iterator &cell,
                   const Mapping<1, 2> &mapping,

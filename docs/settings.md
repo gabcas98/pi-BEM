@@ -18,13 +18,12 @@ the best approximation. The measurements behind each value are in
 set Exact geometry = true
 set Exact geometry source = cad
 set Exact geometry map = parametric
-set Mixed Galerkin Dirichlet datum = projection
 set Galerkin far field tolerance = 1e-10
 ```
 
-The L2-projected datum (the default) keeps the flux error within about the
-local best approximation. The nodal interpolant (`interpolation`) leaves a
-smooth error that the flux receives one order lower.
+The Dirichlet datum is projected in L2, which keeps the flux error within
+about the local best approximation. Its nodal interpolant leaves a smooth
+error that the flux receives one order lower.
 A far-field tolerance of 1e-10 changes no printed digit and halves the far
 field on fine meshes. 1e-8 changes results by about 1e-5, and 1e-6 is wrong.
 
@@ -307,9 +306,7 @@ rules of the matrices, so it reproduces `Solution method = Direct` up to the
 truncation: order 10 matches six digits with the Laplace kernel. The screened
 kernel converges more slowly in the order; on the box of
 `screened_p2_bal0_weak.prm` (kappa 0.5) order 10 gives four digits and order
-18 six. `Octree Params` and `Granularity for TBB simple for cycles` belong to
-the FMA of upstream, which LaplaceFMM has replaced; they are still accepted
-and are ignored.
+18 six.
 
 The preconditioner only needs to be the same operator at every step, not an
 accurate one, so its expansions can be coarse: order 2 with opening 0.95 and
@@ -420,7 +417,22 @@ enables them.
 The older diagnostic switches (`PIBEM_COMPARE_RHS`, `PIBEM_ENERGY_SELFTEST`,
 `PIBEM_WEAK_GRADIENT_CHECK`, `PIBEM_HYPERSINGULAR_WEAK_CHECK`,
 `PIBEM_HW_DEBUG`, `PIBEM_HYP_GRADIENT_CHECK`) were removed in the cleanup of
-2026-10-27, with the gradient recoveries `weak_joint`, `weak_discrete` and
-`hypersingular_weak_discrete` and the hypersingular trace correction. Their
-parameters are still read, so that older files run, and a file that selects
-one of them stops with a message.
+2026-10-27.
+
+## Parameter files of older versions
+
+On 2026-12-29 the program lost 59 parameters: those of the variants removed in
+October (the adjoint and hybrid Neumann formulation, the hypersingular trace
+correction, the octree of the first FMA), read and ignored until then, and
+a few settings of old studies. A file that names one of them stops with a
+message of deal.II (`no such parameter was declared`). This script deletes
+them from the files, in place:
+
+```sh
+python3 scripts/remove_old_parameters.py parameters_bem_3.prm
+```
+
+It prints the values that were not those the program now uses; only there
+can the results differ. The two orders `Quasi singular Neumann quadrature
+order` and `Quasi singular Dirichlet quadrature order` no longer fall back on
+`Quasi singular quadrature order`: a file that has only the last needs them.

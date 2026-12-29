@@ -29,11 +29,6 @@ using namespace dealii;
  * (CollocationFMMOperator) and the Galerkin formulation
  * (GalerkinFMMOperator, GalerkinCalderonFMMOperator), and the settings of
  * the mixed Galerkin problem.
- *
- * The section once held the octree of the original FMA, which LaplaceFMM
- * has replaced; its entries (Octree Params, Granularity for TBB simple for
- * cycles) are still accepted, so that the parameter files of upstream run,
- * and are ignored.
  */
 template <int dim>
 class BEMFMA : public ParameterAcceptor

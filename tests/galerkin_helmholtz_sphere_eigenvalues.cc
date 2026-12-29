@@ -128,7 +128,7 @@ main()
   const double k               = 2.;
   const auto   make_integrator = [&](const bool imaginary, const bool light) {
     auto integrator = std::make_unique<GalerkinPanelPairIntegrator<3>>(
-      mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 7, 4, 0.5, 3, 6);
+      mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 7, 0.5, 3, 6);
     integrator->set_helmholtz(k, imaginary);
     AssertThrow(integrator->set_light_geometry(light) == light,
                 ExcInternalError());

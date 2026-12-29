@@ -49,14 +49,7 @@ main()
       const auto assemble = [&](const Mapping<2, 3> &mapping,
                                 const bool           light) {
         GalerkinPanelPairIntegrator<3> integrator(
-          mapping,
-          fe,
-          GalerkinSingularQuadrature::sauter_schwab,
-          4,
-          4,
-          0.,
-          0,
-          4);
+          mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 4, 0., 0, 4);
         AssertThrow(integrator.set_light_geometry(light) == light,
                     ExcMessage("The direct path is not active."));
         std::array<SparseMatrix<double>, 3> matrices;

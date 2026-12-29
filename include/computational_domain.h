@@ -292,12 +292,6 @@ public:
 
   unsigned int extra_refinement_cycles;
 
-  /// a second set of material ids with its own number of cycles, refined
-  /// after the first
-  std::set<types::material_id> additional_refinement_material_ids;
-
-  unsigned int additional_refinement_cycles;
-
   /// graded refinement: the cell size on these material ids is driven towards
   /// size_ratio times the distance from the focus, with a floor at
   /// minimum_size, so the far field stays coarse where the solution is flat.
@@ -367,17 +361,6 @@ public:
   // surface turns too much, instead of isotropically by the diameter
   bool anisotropic_curvature_refinement = false;
 
-  // after the curvature refinement, cut every cell longer than this ratio
-  // times its neighbour across a face, in the direction across that face,
-  // until none is (zero: no grading)
-  double curvature_refinement_grading = 0;
-
-  // after the curvature refinement, cut the cells whose aspect ratio
-  // exceeds the maximum again
-  bool aspect_ratio_after_curvature_refinement = false;
-  /// Cut the coarse side of every hanging node across the edge that holds
-  /// it, until none is left, before the global refinement.
-  bool remove_hanging_nodes = false;
   /// Cycles of refinement of the cells with a vertex on an edge of the
   /// surface (a boundary face, where two CAD surfaces meet), after the global
   /// refinement.

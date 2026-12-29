@@ -390,8 +390,7 @@ namespace
       const std::vector<std::vector<types::global_dof_index>> &cell_vertices,
       const std::vector<unsigned int>                         &vertex_valence,
       const std::vector<double>                               &cell_areas,
-      const double hypersingular_stabilization,
-      const double bubble_scaling)
+      const double hypersingular_stabilization)
       : hypersingular_matrix(hypersingular_matrix)
       , mass_matrix(mass_matrix)
       , locally_owned_cells(locally_owned_cells)
@@ -403,7 +402,6 @@ namespace
       , vertex_operator_result(locally_owned_vertices, communicator)
       , vertex_mass_result(locally_owned_vertices, communicator)
       , hypersingular_stabilization(hypersingular_stabilization)
-      , bubble_scaling(bubble_scaling)
     {}
 
     void
@@ -431,7 +429,7 @@ namespace
       std::vector<double> result = apply_pt(localized_vertex_result);
       std::vector<double> bubble = apply_q(area_scaled);
       for (types::global_dof_index cell = 0; cell < bubble.size(); ++cell)
-        bubble[cell] *= bubble_scaling * std::sqrt(cell_areas[cell]);
+        bubble[cell] *= std::sqrt(cell_areas[cell]);
       bubble = apply_q(bubble);
       for (types::global_dof_index cell = 0; cell < result.size(); ++cell)
         result[cell] = (result[cell] + bubble[cell]) / cell_areas[cell];
@@ -495,7 +493,6 @@ namespace
     mutable TrilinosWrappers::MPI::Vector vertex_operator_result;
     mutable TrilinosWrappers::MPI::Vector vertex_mass_result;
     const double                          hypersingular_stabilization;
-    const double                          bubble_scaling;
   };
 } // namespace
 
@@ -722,10 +719,6 @@ BEMProblem<dim>::reinit()
           exact_mapping = std::dynamic_pointer_cast<
             ExactGeometry::ProjectedMapping<dim - 1, dim>>(
             make_exact_geometry_mapping());
-          if (exact_geometry_degree > 0 || exact_geometry_tolerance > 0)
-            interpolate_exact_geometry = true;
-          else
-            mapping = exact_mapping;
         }
       else
         {
@@ -733,14 +726,14 @@ BEMProblem<dim>::reinit()
         }
     }
   // The interpolated exact geometry is cleared whenever the triangulation
-  // changes; it is filled again here, at the given degree or at the lowest
-  // degree that meets the tolerance on the current mesh.
-  if (interpolate_exact_geometry)
+  // changes; it is filled again here, at the lowest degree that meets the
+  // tolerance on the current mesh, in points relative to the cell diameter
+  // and in surface elements.
+  if (exact_mapping != nullptr)
     {
-      const auto   start  = std::chrono::steady_clock::now();
-      unsigned int degree = exact_geometry_degree > 0 ?
-                              exact_geometry_degree :
-                              std::max(2u, mapping_degree);
+      const auto       start     = std::chrono::steady_clock::now();
+      constexpr double tolerance = 1e-10;
+      unsigned int     degree    = std::max(2u, mapping_degree);
       // The degree from an estimate on every eighth cell, the processes
       // taking contiguous parts: the lowest that meets the tolerance, up to
       // 10. The deviation may stay nearly flat over the first degrees, then
@@ -756,63 +749,59 @@ BEMProblem<dim>::reinit()
       };
       const unsigned int n_processes =
         Utilities::MPI::n_mpi_processes(mpi_communicator);
-      bool stalled    = false;
-      bool converging = false;
-      if (exact_geometry_degree == 0)
+      bool               stalled    = false;
+      bool               converging = false;
+      std::ostringstream estimates;
+      double             smallest    = std::numeric_limits<double>::max();
+      double             previous    = 0;
+      unsigned int       best_degree = degree, without_gain = 0;
+      for (;; ++degree)
         {
-          std::ostringstream estimates;
-          double             smallest    = std::numeric_limits<double>::max();
-          double             previous    = 0;
-          unsigned int       best_degree = degree, without_gain = 0;
-          for (;; ++degree)
+          auto estimate = ExactGeometry::estimate_interpolation_deviation(
+            *exact_mapping,
+            comp_dom.tria,
+            degree,
+            8,
+            Utilities::MPI::this_mpi_process(mpi_communicator),
+            n_processes);
+          estimate.first =
+            Utilities::MPI::max(estimate.first, mpi_communicator);
+          estimate.second =
+            Utilities::MPI::max(estimate.second, mpi_communicator);
+          const double deviation = deviation_of(estimate);
+          estimates << ' ' << degree << ": " << deviation;
+          if (deviation <= tolerance)
+            break;
+          // From the second degree on.
+          converging = converging || deviation < previous / 10;
+          previous   = deviation;
+          if (deviation < smallest / 2)
             {
-              auto estimate = ExactGeometry::estimate_interpolation_deviation(
-                *exact_mapping,
-                comp_dom.tria,
-                degree,
-                8,
-                Utilities::MPI::this_mpi_process(mpi_communicator),
-                n_processes);
-              estimate.first =
-                Utilities::MPI::max(estimate.first, mpi_communicator);
-              estimate.second =
-                Utilities::MPI::max(estimate.second, mpi_communicator);
-              const double deviation = deviation_of(estimate);
-              estimates << ' ' << degree << ": " << deviation;
-              if (deviation <= exact_geometry_tolerance)
-                break;
-              // From the second degree on.
-              converging = converging || deviation < previous / 10;
-              previous   = deviation;
-              if (deviation < smallest / 2)
-                {
-                  smallest     = deviation;
-                  best_degree  = degree;
-                  without_gain = 0;
-                }
-              else if (++without_gain >= 2 && converging)
-                {
-                  stalled = true;
-                  degree  = best_degree;
-                  break;
-                }
-              if (degree == 10)
-                {
-                  degree = best_degree;
-                  break;
-                }
+              smallest     = deviation;
+              best_degree  = degree;
+              without_gain = 0;
             }
-          pcout << "Exact geometry: estimated deviation by degree"
-                << estimates.str() << std::endl;
+          else if (++without_gain >= 2 && converging)
+            {
+              stalled = true;
+              degree  = best_degree;
+              break;
+            }
+          if (degree == 10)
+            {
+              degree = best_degree;
+              break;
+            }
         }
+      pcout << "Exact geometry: estimated deviation by degree"
+            << estimates.str() << std::endl;
       auto interpolation =
         std::make_shared<MappingQCache<dim - 1, dim>>(degree);
       auto deviation = ExactGeometry::interpolate_exact_geometry(
         *interpolation, *exact_mapping, comp_dom.tria, mpi_communicator);
       // The deviation falls in pairs of degrees, little from an odd degree
       // to the next even one: the degree is raised by one or two.
-      while (exact_geometry_degree == 0 && !stalled &&
-             deviation_of(deviation) > exact_geometry_tolerance)
+      while (!stalled && deviation_of(deviation) > tolerance)
         {
           bool         raised = false;
           unsigned int step   = 1;
@@ -854,21 +843,18 @@ BEMProblem<dim>::reinit()
             << " s; largest deviation from the exact map, points "
             << deviation.first << " of the cell diameter, surface elements "
             << deviation.second << std::endl;
-      if (exact_geometry_degree == 0 &&
-          deviation_of(deviation) > exact_geometry_tolerance)
+      if (deviation_of(deviation) > tolerance)
         {
           if (stalled)
             pcout << "Warning: the deviation of the interpolation stops "
                      "decreasing at degree "
-                  << degree << ", above the tolerance "
-                  << exact_geometry_tolerance
+                  << degree << ", above the tolerance " << tolerance
                   << ": the geometry is not smooth or not precise enough "
                      "for it"
                   << std::endl;
           else
             pcout << "Warning: the interpolation misses the tolerance "
-                  << exact_geometry_tolerance << " up to degree 10"
-                  << std::endl;
+                  << tolerance << " up to degree 10" << std::endl;
         }
     }
 
@@ -946,7 +932,6 @@ BEMProblem<dim>::reinit()
           calderon_mass_matrix.reinit(full_sparsity_pattern);
         }
     }
-  laplace_patch_correction_initialized = false;
   pcout << "re-initialized sparsity patterns and matrices" << std::endl;
   preconditioner_band = 100;
   preconditioner_sparsity_pattern.reinit(this_cpu_set,
@@ -1022,8 +1007,7 @@ BEMProblem<3>::get_quasi_singular_quadrature(
   const Point<3>                                        &singularity,
   const Point<2>                                        &ref_projection,
   const unsigned int                                     exponent,
-  const unsigned int quadrature_order_override,
-  const double       normalized_distance) const
+  const unsigned int quadrature_order_override) const
 {
   Assert(exponent == 1 || exponent == 2, ExcNotImplemented());
   const unsigned int quadrature_order =
@@ -1031,42 +1015,14 @@ BEMProblem<3>::get_quasi_singular_quadrature(
       quadrature_order_override :
       (exponent == 2 ? quasi_singular_neumann_quadrature_order :
                        quasi_singular_dirichlet_quadrature_order);
-  return get_quasi_singular_quadrature(
+  return telles_quadrature(
     [&](const Point<2> &reference) {
       return mapping.transform_unit_to_real_cell(cell, reference);
     },
     singularity,
     ref_projection,
-    exponent,
     quadrature_order,
-    normalized_distance);
-}
-
-template <int dim>
-Quadrature<2>
-BEMProblem<dim>::get_quasi_singular_quadrature(
-  const std::function<Point<3>(const Point<2> &)> &position,
-  const Point<3>                                  &singularity,
-  const Point<2>                                  &ref_projection,
-  const unsigned int                               exponent,
-  const unsigned int                               quadrature_order,
-  const double                                     normalized_distance) const
-{
-  if (near_singular_subdivision &&
-      normalized_distance < near_singular_subdivision_ratio)
-    {
-      const double       safe_distance = std::max(normalized_distance, 1e-12);
-      const unsigned int levels =
-        std::min(near_singular_subdivision_max_levels,
-                 std::max(1u,
-                          static_cast<unsigned int>(
-                            std::ceil(std::log2(0.5 / safe_distance)))));
-      return nested_quasi_singular_quadrature(ref_projection,
-                                              quadrature_order,
-                                              levels);
-    }
-  return telles_quadrature(
-    position, singularity, ref_projection, quadrature_order, exponent);
+    exponent);
 }
 
 template <>
@@ -1077,8 +1033,7 @@ BEMProblem<2>::get_quasi_singular_quadrature(
   const Point<2>                                        &singularity,
   const Point<1>                                        &ref_projection,
   const unsigned int                                     exponent,
-  const unsigned int quadrature_order_override,
-  const double /*normalized_distance*/) const
+  const unsigned int quadrature_order_override) const
 {
   Assert(exponent == 1 || exponent == 2, ExcNotImplemented());
   const unsigned int quadrature_order =
@@ -1201,23 +1156,9 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
                     "1e-8",
                     Patterns::Double(0.0));
 
-  prm.declare_entry("Calderon stabilization", "1.0", Patterns::Double(0.0));
-  prm.declare_entry("Calderon dual bubble scaling",
-                    "1.0",
-                    Patterns::Double(0.0));
-  // The sphere/cube split of the right-hand side, removed in the cleanup of
-  // 2026-10-27: read, so that older files run, and ignored.
-  prm.declare_entry("Galerkin component RHS diagnostics",
-                    "false",
-                    Patterns::Bool());
-
   // The energy norm costs a full pass over the panel pairs, comparable to one
   // matrix assembly, so it is off unless a convergence study asks for it.
   prm.declare_entry("Compute energy norm error", "false", Patterns::Bool());
-
-  // The error breakdowns of the sphere-in-box geometry, removed in the
-  // cleanup of 2026-10-27: read, so that older files run, and ignored.
-  prm.declare_entry("Detailed error diagnostics", "false", Patterns::Bool());
 
   // How the surface gradient is recovered once the trace and the flux are
   // known. "projection" takes the L2 projection of the gradient reconstructed
@@ -1225,14 +1166,10 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   // boundary integral equation at the support points, which for discontinuous
   // elements are interior to their cell and so avoid the corner ambiguity of
   // the free term that a continuous space would face at vertices.
-  // weak_joint, weak_discrete and hypersingular_weak_discrete are removed
-  // variants: still accepted by the pattern, so that older files are read,
-  // and refused by parse_parameters().
   prm.declare_entry("Gradient recovery",
                     "projection",
                     Patterns::Selection(
-                      "projection|weak|weak_joint|weak_discrete|hypersingular|"
-                      "hypersingular_weak|hypersingular_weak_discrete"));
+                      "projection|weak|hypersingular|hypersingular_weak"));
 
   // Accuracy asked of the far-field quadrature. The cost of a regular panel
   // pair grows as the fourth power of the order, and well-separated panels do
@@ -1241,18 +1178,6 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   prm.declare_entry("Galerkin far field tolerance",
                     "0.0",
                     Patterns::Double(0.0));
-
-  // The single layer and the double-layer right-hand side go through the
-  // same panel pairs, the same singular and near-singular subdivision and the
-  // same quadrature rules; assembled together, these are built once. The
-  // result is the same up to rounding.
-  prm.declare_entry("Galerkin fused right-hand side", "true", Patterns::Bool());
-
-  // Evaluate the near-field quadrature rules from the cell geometry,
-  // reconstructed exactly from the mapping at its Gauss-Lobatto nodes, rather
-  // than building FEValues objects for every leaf of the subdivision. The
-  // reconstruction is checked against FEValues on every cell.
-  prm.declare_entry("Galerkin light geometry", "true", Patterns::Bool());
 
   prm.declare_entry("Solution method",
                     "Direct",
@@ -1266,94 +1191,9 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
                     "single",
                     Patterns::Selection("single|double"));
 
-  prm.declare_entry("MUMPS ordering",
-                    "QAMD",
-                    Patterns::Selection(
-                      "automatic|AMD|AMF|SCOTCH|PORD|METIS|QAMD"));
-
   prm.declare_entry("Boundary integral formulation",
                     "collocation",
                     Patterns::Selection("collocation|galerkin"));
-
-  // The adjoint double layer and hybrid formulation of the Neumann problem
-  // was removed in the cleanup of 2026-10-27 (in the git history). Its
-  // parameters, down to the hybrid first-kind polishing, are read, so that
-  // older files run, and ignored; adjoint_double_layer is refused.
-  prm.declare_entry("Galerkin Neumann formulation",
-                    "single_layer",
-                    Patterns::Selection("single_layer|adjoint_double_layer"));
-  prm.declare_entry("Galerkin adjoint continuity",
-                    "global",
-                    Patterns::Selection("global|material_wise|normal_wise"));
-  prm.declare_entry("Galerkin adjoint component weighting",
-                    "false",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin adjoint primary material id",
-                    "1",
-                    Patterns::Integer(0));
-  prm.declare_entry("Galerkin adjoint primary material ids",
-                    "",
-                    Patterns::Anything());
-  prm.declare_entry("Galerkin adjoint primary eta scale",
-                    "1.0",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Galerkin adjoint secondary eta scale",
-                    "1.0",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Galerkin adjoint local eta scaling",
-                    "false",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin adjoint dual residual stabilization",
-                    "false",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin adjoint dual residual lift",
-                    "mass",
-                    Patterns::Selection("mass|single_layer|hypersingular"));
-  prm.declare_entry("Galerkin adjoint block completion",
-                    "false",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin adjoint hybrid system",
-                    "false",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin hybrid exact trace diagnostics",
-                    "false",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin analytical hypersingular RHS",
-                    "false",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin hybrid conforming complement",
-                    "false",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin hybrid complement mass regularization",
-                    "0.0",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Galerkin hybrid local mass regularization",
-                    "0.0",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Galerkin hybrid local fluctuation regularization",
-                    "0.0",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Galerkin hybrid local jump regularization",
-                    "0.0",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Galerkin hybrid local jump h scaling",
-                    "true",
-                    Patterns::Bool());
-  prm.declare_entry("Galerkin hybrid local mass material id",
-                    "3",
-                    Patterns::Integer(0));
-  prm.declare_entry("Galerkin hybrid local mass radius min",
-                    "0.35",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Galerkin hybrid local mass radius max",
-                    "1.0",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Galerkin hybrid first-kind polishing steps",
-                    "0",
-                    Patterns::Integer(0));
-  prm.declare_entry("Galerkin hybrid first-kind polishing relaxation",
-                    "0.25",
-                    Patterns::Double(0.0, 1.0));
 
   prm.declare_entry(
     "Kernel type",
@@ -1375,19 +1215,6 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
                     Patterns::Selection(
                       "nodal|exact_regularized|manufactured_flux"));
 
-  // The hypersingular trace correction is removed: its parameters are read,
-  // so that older files run, and steps other than 0 are refused.
-  prm.declare_entry("Hypersingular correction steps",
-                    "0",
-                    Patterns::Integer(0));
-  prm.declare_entry("Hypersingular correction relaxation",
-                    "1.0",
-                    Patterns::Double(0.0, 1.0));
-  prm.declare_entry("Hypersingular correction maximum relative update",
-                    "0.25",
-                    Patterns::Double(0.0));
-  prm.declare_entry("Enforce Laplace linear patch", "false", Patterns::Bool());
-
   prm.declare_entry("Screened Kappa", "1.0", Patterns::Double());
   prm.declare_entry("Helmholtz wavenumber",
                     "1.0",
@@ -1403,9 +1230,6 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
     prm.declare_entry("Quadrature order", "4", Patterns::Integer());
     prm.declare_entry("Singular quadrature order", "5", Patterns::Integer());
     prm.declare_entry("Galerkin quadrature order", "6", Patterns::Integer(2));
-    prm.declare_entry("Galerkin singular quadrature",
-                      "sauter_schwab",
-                      Patterns::Selection("sauter_schwab|iterated_duffy"));
     prm.declare_entry("Galerkin singular quadrature order",
                       "6",
                       Patterns::Integer(2));
@@ -1456,9 +1280,6 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
     prm.declare_entry("Galerkin kinked pair angle",
                       "60",
                       Patterns::Double(0., 180.));
-    prm.declare_entry("Galerkin Duffy outer subdivisions",
-                      "4",
-                      Patterns::Integer(1));
     prm.declare_entry("Galerkin near singular distance ratio",
                       "0.0",
                       Patterns::Double(0.0));
@@ -1477,38 +1298,18 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
     prm.declare_entry("Galerkin near singular quadrature order",
                       "4",
                       Patterns::Integer(2));
-    prm.declare_entry("Quasi singular quadrature order",
-                      "5",
-                      Patterns::Integer());
+    // The initial orders of the collocation rules for a node close to a
+    // cell, for the double and the single layer.
     prm.declare_entry("Quasi singular Neumann quadrature order",
-                      "0",
-                      Patterns::Integer(0));
+                      "5",
+                      Patterns::Integer(1));
     prm.declare_entry("Quasi singular Dirichlet quadrature order",
-                      "0",
-                      Patterns::Integer(0));
+                      "5",
+                      Patterns::Integer(1));
     prm.declare_entry("Adaptive quadrature", "true", Patterns::Bool());
-    prm.declare_entry("Adaptive quadrature relative tolerance",
-                      "1.e-8",
-                      Patterns::Double(0.0));
-    prm.declare_entry("Adaptive quadrature absolute tolerance",
-                      "1.e-12",
-                      Patterns::Double(0.0));
-    prm.declare_entry("Adaptive quadrature maximum order",
-                      "128",
-                      Patterns::Integer(2));
-    prm.declare_entry("Adaptive quadrature order growth",
-                      "1.5",
-                      Patterns::Double(1.01));
     prm.declare_entry("Quasi singular distance ratio",
                       "2.0",
                       Patterns::Double(0.0));
-    prm.declare_entry("Near singular subdivision", "false", Patterns::Bool());
-    prm.declare_entry("Near singular subdivision ratio",
-                      "0.25",
-                      Patterns::Double(0.0));
-    prm.declare_entry("Near singular subdivision maximum levels",
-                      "10",
-                      Patterns::Integer(1));
   }
   prm.leave_subsection();
 
@@ -1546,10 +1347,6 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   prm.declare_entry("Mixed Galerkin preconditioner",
                     "diagonal",
                     Patterns::Selection("diagonal|calderon"));
-  // The Dirichlet datum of the mixed Galerkin problem on the Dirichlet part:
-  // its L2 projection on the cells of the part, or its interpolant at the
-  // nodes, whose error, smooth where the cells change size, the map from the
-  // datum to the flux turns into an error of the flux one order lower.
   // Inexact GMRES for the mixed problem through the FMM: once the
   // preconditioned residual is below this fraction of the preconditioned
   // right-hand side, the products use the expansions of the preconditioner;
@@ -1558,9 +1355,6 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   prm.declare_entry("Mixed Galerkin relaxed products below",
                     "0",
                     Patterns::Double(0.));
-  prm.declare_entry("Mixed Galerkin Dirichlet datum",
-                    "projection",
-                    Patterns::Selection("interpolation|projection"));
   // The flux of the mixed Galerkin problem: continuous on each part, or
   // discontinuous across the edges where the surface turns by more than the
   // angle, in degrees, as with double nodes there.
@@ -1600,33 +1394,6 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   prm.declare_entry("Exact geometry map",
                     "projection",
                     Patterns::Selection("projection|parametric"));
-  // The exact map of every cell is interpolated once at the Gauss-Lobatto
-  // points of a degree n, and the geometry is then evaluated as a MappingQ
-  // of degree n, without projections: the cost of a polynomial mapping, at
-  // an accuracy that converges exponentially in n. With a positive degree,
-  // n is that degree. With zero, n is the lowest degree from that of the
-  // mapping up to 10 at which the interpolant deviates from the exact map by
-  // less than the tolerance, in points relative to the cell diameter and in
-  // surface elements; with zero degree and zero tolerance every point is
-  // projected, which is exact but slow on CAD surfaces.
-  prm.declare_entry("Exact geometry interpolation degree",
-                    "0",
-                    Patterns::Integer(0, 11));
-  prm.declare_entry("Exact geometry interpolation tolerance",
-                    "1e-10",
-                    Patterns::Double(0.0));
-  // The nodal normals of collocation: the L2 projection of the normals of
-  // the mapping, or their values at the nodes.
-  prm.declare_entry("Nodal normals",
-                    "projection",
-                    Patterns::Selection("projection|interpolation"));
-  // The data of the mixed Galerkin problem at the points of the exact
-  // surface (the CAD surfaces or the spherical manifolds of Exact geometry
-  // source) while the computation uses the mesh.
-  prm.declare_entry("Boundary data on the exact surface",
-                    "false",
-                    Patterns::Bool());
-
   prm.declare_entry("Continuos gradient across edges",
                     "true",
                     Patterns::Bool());
@@ -1661,31 +1428,14 @@ template <int dim>
 void
 BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
 {
-  // Variants removed in the cleanup of 2026-10-27, still in the git history:
-  // a file that selects one stops here.
-  const auto removed = [](const bool selected, const std::string &variant) {
-    AssertThrow(!selected,
-                ExcMessage(variant +
-                           " was removed from this pi-BEM in the cleanup of "
-                           "2026-10-27; it is in the git history."));
-  };
-
   prm.enter_subsection("Solver");
   solver_control.parse_parameters(prm);
   prm.leave_subsection();
 
   preconditioner_type          = prm.get("Preconditioner");
-  calderon_stabilization       = prm.get_double("Calderon stabilization");
-  calderon_dual_bubble_scaling = prm.get_double("Calderon dual bubble scaling");
   compute_energy_norm          = prm.get_bool("Compute energy norm error");
   gradient_recovery            = prm.get("Gradient recovery");
-  removed(gradient_recovery == "weak_joint" ||
-            gradient_recovery == "weak_discrete" ||
-            gradient_recovery == "hypersingular_weak_discrete",
-          "Gradient recovery = " + gradient_recovery);
   galerkin_far_field_tolerance = prm.get_double("Galerkin far field tolerance");
-  galerkin_fused_rhs           = prm.get_bool("Galerkin fused right-hand side");
-  galerkin_light_geometry      = prm.get_bool("Galerkin light geometry");
 
   solution_method = prm.get("Solution method");
 
@@ -1698,21 +1448,11 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
   block_solver_relative_tolerance =
     prm.get_double("Block solver relative tolerance");
 
-  mumps_ordering = prm.get("MUMPS ordering");
-
   boundary_integral_formulation = prm.get("Boundary integral formulation");
-  removed(prm.get("Galerkin Neumann formulation") == "adjoint_double_layer",
-          "Galerkin Neumann formulation = adjoint_double_layer (with the "
-          "hybrid system)");
 
   kernel_type = prm.get("Kernel type");
 
   dirichlet_rhs_treatment = prm.get("Dirichlet RHS treatment");
-
-  removed(prm.get_integer("Hypersingular correction steps") != 0,
-          "The hypersingular trace correction (Hypersingular correction "
-          "steps)");
-  enforce_laplace_linear_patch = prm.get_bool("Enforce Laplace linear patch");
 
   screened_kappa       = prm.get_double("Screened Kappa");
   helmholtz_wavenumber = prm.get_double("Helmholtz wavenumber");
@@ -1722,10 +1462,9 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
     quadrature = std::shared_ptr<Quadrature<dim - 1>>(
       new QuadratureSelector<dim - 1>(prm.get("Quadrature type"),
                                       prm.get_integer("Quadrature order")));
-    quadrature_order             = prm.get_integer("Quadrature order");
-    singular_quadrature_order    = prm.get_integer("Singular quadrature order");
-    galerkin_quadrature_order    = prm.get_integer("Galerkin quadrature order");
-    galerkin_singular_quadrature = prm.get("Galerkin singular quadrature");
+    quadrature_order          = prm.get_integer("Quadrature order");
+    singular_quadrature_order = prm.get_integer("Singular quadrature order");
+    galerkin_quadrature_order = prm.get_integer("Galerkin quadrature order");
     galerkin_singular_quadrature_order =
       prm.get_integer("Galerkin singular quadrature order");
     galerkin_folded_singular_quadrature_order =
@@ -1750,8 +1489,6 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
       if (!id.empty())
         galerkin_singular_quadrature_material_ids.insert(
           static_cast<types::material_id>(Utilities::string_to_int(id)));
-    galerkin_duffy_outer_subdivisions =
-      prm.get_integer("Galerkin Duffy outer subdivisions");
     galerkin_near_singular_distance_ratio =
       prm.get_double("Galerkin near singular distance ratio");
     galerkin_kinked_distance_ratio =
@@ -1760,39 +1497,22 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
       prm.get_integer("Galerkin near singular maximum depth");
     galerkin_near_singular_quadrature_order =
       prm.get_integer("Galerkin near singular quadrature order");
-    const unsigned int legacy_quasi_singular_order =
-      prm.get_integer("Quasi singular quadrature order");
     quasi_singular_neumann_quadrature_order =
       prm.get_integer("Quasi singular Neumann quadrature order");
     quasi_singular_dirichlet_quadrature_order =
       prm.get_integer("Quasi singular Dirichlet quadrature order");
-    if (quasi_singular_neumann_quadrature_order == 0)
-      quasi_singular_neumann_quadrature_order = legacy_quasi_singular_order;
-    if (quasi_singular_dirichlet_quadrature_order == 0)
-      quasi_singular_dirichlet_quadrature_order = legacy_quasi_singular_order;
     adaptive_quadrature = prm.get_bool("Adaptive quadrature");
-    adaptive_quadrature_relative_tolerance =
-      prm.get_double("Adaptive quadrature relative tolerance");
-    adaptive_quadrature_absolute_tolerance =
-      prm.get_double("Adaptive quadrature absolute tolerance");
-    adaptive_quadrature_max_order =
-      prm.get_integer("Adaptive quadrature maximum order");
-    adaptive_quadrature_order_growth =
-      prm.get_double("Adaptive quadrature order growth");
     quasi_singular_distance_ratio =
       prm.get_double("Quasi singular distance ratio");
-    near_singular_subdivision = prm.get_bool("Near singular subdivision");
-    near_singular_subdivision_ratio =
-      prm.get_double("Near singular subdivision ratio");
-    near_singular_subdivision_max_levels =
-      prm.get_integer("Near singular subdivision maximum levels");
     AssertThrow(adaptive_quadrature_max_order >= singular_quadrature_order &&
                   adaptive_quadrature_max_order >=
                     quasi_singular_neumann_quadrature_order &&
                   adaptive_quadrature_max_order >=
                     quasi_singular_dirichlet_quadrature_order,
-                ExcMessage("Adaptive quadrature maximum order must not be "
-                           "smaller than an initial quadrature order."));
+                ExcMessage("The singular and quasi singular quadrature orders "
+                           "must not exceed " +
+                           std::to_string(adaptive_quadrature_max_order) +
+                           "."));
   }
   prm.leave_subsection();
 
@@ -1839,9 +1559,6 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
                     dirichlet_rhs_treatment == "exact_regularized" ||
                     dirichlet_rhs_treatment == "manufactured_flux",
                   ExcMessage("Unsupported Galerkin Dirichlet RHS treatment."));
-      AssertThrow(!enforce_laplace_linear_patch,
-                  ExcMessage("The collocation linear-patch correction is not "
-                             "used by the Galerkin formulation."));
       if (preconditioner_type == "Calderon" ||
           preconditioner_type == "CalderonDual")
         {
@@ -1886,14 +1603,13 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
                              "matrices of Solution method = Direct."));
     }
 
-  mapping_type                   = prm.get("Mapping Type");
-  mapping_degree                 = prm.get_integer("Mapping Q Degree");
-  exact_geometry                 = prm.get_bool("Exact geometry");
-  exact_geometry_source          = prm.get("Exact geometry source");
-  exact_geometry_map             = prm.get("Exact geometry map");
-  mixed_galerkin_preconditioner  = prm.get("Mixed Galerkin preconditioner");
-  mixed_galerkin_dirichlet_datum = prm.get("Mixed Galerkin Dirichlet datum");
-  mixed_galerkin_flux_space      = prm.get("Mixed Galerkin flux space");
+  mapping_type                  = prm.get("Mapping Type");
+  mapping_degree                = prm.get_integer("Mapping Q Degree");
+  exact_geometry                = prm.get_bool("Exact geometry");
+  exact_geometry_source         = prm.get("Exact geometry source");
+  exact_geometry_map            = prm.get("Exact geometry map");
+  mixed_galerkin_preconditioner = prm.get("Mixed Galerkin preconditioner");
+  mixed_galerkin_flux_space     = prm.get("Mixed Galerkin flux space");
   mixed_galerkin_flux_edge_angle =
     prm.get_double("Mixed Galerkin flux edge angle");
   comp_dom.sharp_edge_angle = mixed_galerkin_flux_space == "edges" ?
@@ -1907,13 +1623,6 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
   mixed_galerkin_indicator_norm = prm.get("Mixed Galerkin indicator norm");
   mixed_galerkin_solver_reduction =
     prm.get_double("Mixed Galerkin solver reduction");
-  exact_geometry_degree =
-    prm.get_integer("Exact geometry interpolation degree");
-  exact_geometry_tolerance =
-    prm.get_double("Exact geometry interpolation tolerance");
-  nodal_normals = prm.get("Nodal normals");
-  boundary_data_on_exact_surface =
-    prm.get_bool("Boundary data on the exact surface");
   AssertThrow(!exact_geometry || mapping_type == "Q",
               ExcMessage("Exact geometry needs Mapping Type = Q."));
   continuos_gradient = prm.get_bool("Continuos gradient across edges");
@@ -2519,7 +2228,7 @@ BEMProblem<dim>::setup_collocation_panels()
         degree = gradient_fe->degree;
       else if (!exact_geometry)
         degree = mapping_degree;
-      else if (interpolate_exact_geometry)
+      else
         degree = geometry_degree_in_use;
       const auto kernel =
         kernel_type == "screened"  ? CollocationPanels::Kernel::screened :
@@ -2829,41 +2538,43 @@ BEMProblem<dim>::integrate_panel_rows(
       };
       // The double and the single layer have a rule each, by the exponent
       // of their kernels.
-      adapt(
-        quasi_singular_neumann_quadrature_order,
-        statistics.adaptive_unconverged_quasi_neumann,
-        statistics.adaptive_unconverged_quasi_dirichlet,
-        [&](const unsigned int order,
-            Vector<double>    &neumann,
-            Vector<double> &,
-            double &laplace) {
-          collocation_panels.integrate(
-            cell,
-            get_quasi_singular_quadrature(
-              position, support_point, projection, 2, order, distance_ratio),
-            support_point,
-            neumann.data(),
-            nullptr,
-            laplace_sum ? &laplace : nullptr);
-        });
+      adapt(quasi_singular_neumann_quadrature_order,
+            statistics.adaptive_unconverged_quasi_neumann,
+            statistics.adaptive_unconverged_quasi_dirichlet,
+            [&](const unsigned int order,
+                Vector<double>    &neumann,
+                Vector<double> &,
+                double &laplace) {
+              collocation_panels.integrate(cell,
+                                           telles_quadrature(position,
+                                                             support_point,
+                                                             projection,
+                                                             order,
+                                                             2),
+                                           support_point,
+                                           neumann.data(),
+                                           nullptr,
+                                           laplace_sum ? &laplace : nullptr);
+            });
       ++statistics.adaptive_quasi_neumann_interactions;
-      adapt(
-        quasi_singular_dirichlet_quadrature_order,
-        statistics.adaptive_unconverged_quasi_neumann,
-        statistics.adaptive_unconverged_quasi_dirichlet,
-        [&](const unsigned int order,
-            Vector<double> &,
-            Vector<double> &dirichlet,
-            double &) {
-          collocation_panels.integrate(
-            cell,
-            get_quasi_singular_quadrature(
-              position, support_point, projection, 1, order, distance_ratio),
-            support_point,
-            nullptr,
-            dirichlet.data(),
-            nullptr);
-        });
+      adapt(quasi_singular_dirichlet_quadrature_order,
+            statistics.adaptive_unconverged_quasi_neumann,
+            statistics.adaptive_unconverged_quasi_dirichlet,
+            [&](const unsigned int order,
+                Vector<double> &,
+                Vector<double> &dirichlet,
+                double &) {
+              collocation_panels.integrate(cell,
+                                           telles_quadrature(position,
+                                                             support_point,
+                                                             projection,
+                                                             order,
+                                                             1),
+                                           support_point,
+                                           nullptr,
+                                           dirichlet.data(),
+                                           nullptr);
+            });
       ++statistics.adaptive_quasi_dirichlet_interactions;
     }
   if (laplace_neumann_sum != nullptr && !laplace_sum)
@@ -3009,13 +2720,8 @@ BEMProblem<dim>::integrate_collocation_rows(
             const unsigned int order,
             double            *laplace) -> Vector<double> {
         const Quadrature<dim - 1> transformed_quadrature =
-          get_quasi_singular_quadrature(cell,
-                                        *mapping,
-                                        singularity,
-                                        ref_projection,
-                                        exponent,
-                                        order,
-                                        distance_ratio);
+          get_quasi_singular_quadrature(
+            cell, *mapping, singularity, ref_projection, exponent, order);
         AssertThrow(transformed_quadrature.size() > 0,
                     ExcMessage("Empty quasi-singular quadrature."));
         FEValues<dim - 1, dim> transformed_fe_values(
@@ -3614,13 +3320,8 @@ BEMProblem<dim>::assemble_exact_regularized_dirichlet_rhs(
                         return QTelles<1>(
                           order, fe->get_unit_support_points()[singular_index]);
                     }
-                  return get_quasi_singular_quadrature(cell,
-                                                       *mapping,
-                                                       singularity,
-                                                       ref_projection,
-                                                       2,
-                                                       order,
-                                                       distance_ratio);
+                  return get_quasi_singular_quadrature(
+                    cell, *mapping, singularity, ref_projection, 2, order);
                 };
 
                 unsigned int used_order = initial_order;
@@ -4566,10 +4267,6 @@ BEMProblem<dim>::apply_single_layer(
     galerkin_fmm->vmult(dst, src);
   else
     dirichlet_matrix.vmult(dst, src);
-  if (laplace_patch_correction_initialized)
-    for (unsigned int d = 0; d < dim; ++d)
-      dst.add(laplace_patch_normal_components[d] * src,
-              laplace_patch_correction_coefficients[d]);
 }
 
 
@@ -4780,21 +4477,6 @@ BEMProblem<dim>::assemble_explicit_system(
   const Vector<double> localized_robin_nodes(robin_nodes);
   const Vector<double> localized_robin_diagonal(robin_matrix_diagonal);
 
-  std::vector<Vector<double>> localized_patch_normals;
-  std::vector<Vector<double>> localized_patch_corrections;
-  if (laplace_patch_correction_initialized)
-    {
-      localized_patch_normals.reserve(dim);
-      localized_patch_corrections.reserve(dim);
-      for (unsigned int d = 0; d < dim; ++d)
-        {
-          localized_patch_normals.emplace_back(
-            laplace_patch_normal_components[d]);
-          localized_patch_corrections.emplace_back(
-            laplace_patch_correction_coefficients[d]);
-        }
-    }
-
   for (const auto i : this_cpu_set)
     {
       if (constraints.is_constrained(i))
@@ -4809,13 +4491,8 @@ BEMProblem<dim>::assemble_explicit_system(
 
       for (types::global_dof_index j = 0; j < dh.n_dofs(); ++j)
         {
-          // The single layer with its correction, as apply_single_layer().
-          double single_layer = dirichlet_matrix(i, j);
-          for (unsigned int d = 0; d < localized_patch_normals.size(); ++d)
-            single_layer +=
-              localized_patch_corrections[d][i] * localized_patch_normals[d][j];
-
-          double value;
+          const double single_layer = dirichlet_matrix(i, j);
+          double       value;
           if (localized_dirichlet_nodes[j] != 0.0)
             value = -single_layer;
           else
@@ -4853,71 +4530,7 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
 
 
   if (kernel_type == "laplace")
-    {
-      compute_alpha();
-
-      if (enforce_laplace_linear_patch && solution_method == "Direct")
-        {
-          laplace_patch_normal_components.resize(dim);
-          laplace_patch_correction_coefficients.resize(dim);
-          std::vector<TrilinosWrappers::MPI::Vector> coordinates(dim);
-          std::vector<TrilinosWrappers::MPI::Vector> residuals(dim);
-          std::vector<Point<dim>> support_points(dh.n_dofs());
-          DoFTools::map_dofs_to_support_points<dim - 1, dim>(*mapping,
-                                                             dh,
-                                                             support_points);
-
-          for (unsigned int d = 0; d < dim; ++d)
-            {
-              coordinates[d].reinit(this_cpu_set, mpi_communicator);
-              residuals[d].reinit(this_cpu_set, mpi_communicator);
-              laplace_patch_normal_components[d].reinit(this_cpu_set,
-                                                        mpi_communicator);
-              laplace_patch_correction_coefficients[d].reinit(this_cpu_set,
-                                                              mpi_communicator);
-              for (const auto i : this_cpu_set)
-                {
-                  const types::global_dof_index original_i =
-                    sub_wise_to_original[i];
-                  coordinates[d][i] = support_points[i][d];
-                  laplace_patch_normal_components[d][i] =
-                    vector_normals_solution
-                      [vec_original_to_sub_wise[d * dh.n_dofs() + original_i]];
-                }
-              coordinates[d].compress(VectorOperation::insert);
-              laplace_patch_normal_components[d].compress(
-                VectorOperation::insert);
-
-              dirichlet_matrix.vmult(residuals[d],
-                                     laplace_patch_normal_components[d]);
-              residuals[d] *= -1.0;
-              neumann_matrix.vmult_add(residuals[d], coordinates[d]);
-              TrilinosWrappers::MPI::Vector alpha_coordinate(coordinates[d]);
-              alpha_coordinate.scale(alpha);
-              residuals[d] += alpha_coordinate;
-            }
-
-          FullMatrix<double> normal_gram(dim, dim);
-          FullMatrix<double> inverse_normal_gram(dim, dim);
-          for (unsigned int d = 0; d < dim; ++d)
-            for (unsigned int e = 0; e < dim; ++e)
-              normal_gram(d, e) = laplace_patch_normal_components[d] *
-                                  laplace_patch_normal_components[e];
-          inverse_normal_gram.invert(normal_gram);
-
-          for (const auto i : this_cpu_set)
-            for (unsigned int d = 0; d < dim; ++d)
-              for (unsigned int e = 0; e < dim; ++e)
-                laplace_patch_correction_coefficients[d][i] +=
-                  inverse_normal_gram(d, e) * residuals[e][i];
-          for (unsigned int d = 0; d < dim; ++d)
-            laplace_patch_correction_coefficients[d].compress(
-              VectorOperation::insert);
-          laplace_patch_correction_initialized = true;
-          pcout << "Applied rank-" << dim << " Laplace linear patch correction"
-                << std::endl;
-        }
-    }
+    compute_alpha();
   else if (kernel_type == "screened" || kernel_type == "helmholtz")
     {
       // The row sums of the double layer of the Laplace kernel, of the same
@@ -5133,16 +4746,8 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
       SparseDirectMUMPS direct_solver(
         SparseDirectMUMPS::AdditionalData(false, false, false, false),
         mpi_communicator);
-      const int ordering_code      = mumps_ordering == "AMD"    ? 0 :
-                                     mumps_ordering == "AMF"    ? 2 :
-                                     mumps_ordering == "SCOTCH" ? 3 :
-                                     mumps_ordering == "PORD"   ? 4 :
-                                     mumps_ordering == "METIS"  ? 5 :
-                                     mumps_ordering == "QAMD"   ? 6 :
-                                                                  7;
-      direct_solver.get_icntl()[6] = ordering_code;
-      pcout << "MUMPS ordering: " << mumps_ordering
-            << " (ICNTL(7)=" << ordering_code << ")" << std::endl;
+      // QAMD, the ordering for matrices with dense rows.
+      direct_solver.get_icntl()[6] = 6;
       direct_solver.initialize(explicit_system);
       direct_solver.vmult(sol, system_rhs);
 
@@ -5172,8 +4777,7 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
       if (preconditioner_type == "Calderon")
         {
 #ifdef DEAL_II_WITH_MUMPS
-          const double stabilization =
-            calderon_stabilization / surface_diameter(comp_dom.tria);
+          const double stabilization = 1. / surface_diameter(comp_dom.tria);
           pcout << "Calderon preconditioner: M^-1 (W + beta M) M^-1, beta = "
                 << stabilization << std::endl;
           CalderonOperatorPreconditioner calderon_preconditioner(
@@ -5191,13 +4795,10 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
         }
       else if (preconditioner_type == "CalderonDual")
         {
-          const double stabilization =
-            calderon_stabilization / surface_diameter(comp_dom.tria);
+          const double stabilization = 1. / surface_diameter(comp_dom.tria);
           pcout << "CalderonDual preconditioner: D^-1 [P^T (W + gamma M) P "
                    "+ Q^T B_b Q] D^-1, gamma = "
-                << stabilization
-                << ", bubble scaling = " << calderon_dual_bubble_scaling
-                << std::endl;
+                << stabilization << std::endl;
           CalderonDualPreconditioner calderon_dual_preconditioner(
             calderon_hypersingular_matrix,
             calderon_mass_matrix,
@@ -5207,8 +4808,7 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
             calderon_dual_cell_vertices,
             calderon_dual_vertex_valence,
             calderon_dual_cell_areas,
-            stabilization,
-            calderon_dual_bubble_scaling);
+            stabilization);
           solver.solve(cc, sol, system_rhs, calderon_dual_preconditioner);
         }
       else
@@ -6885,85 +6485,24 @@ BEMProblem<dim>::compute_normals()
   vector_normals_matrix.compress(VectorOperation::add);
   vector_normals_rhs.compress(VectorOperation::add);
 
-  if (nodal_normals == "interpolation")
-    {
-      // The normals of the mapping at the support points of every cell,
-      // summed over the cells that share a node and normalised below: on a
-      // smooth surface the normal at the node, where the projection averages
-      // the normals of the neighbouring cells.
-      const Quadrature<dim - 1> nodes(
-        gradient_fe->base_element(0).get_unit_support_points());
-      FEValues<dim - 1, dim> at_nodes(*mapping,
-                                      *gradient_fe,
-                                      nodes,
-                                      update_normal_vectors);
-      vector_normals_solution = 0;
-      for (const auto &cell : gradient_dh.active_cell_iterators())
-        if (cell->subdomain_id() == this_mpi_process)
-          {
-            at_nodes.reinit(cell);
-            cell->get_dof_indices(vector_local_dof_indices);
-            std::vector<double> values(vector_dofs_per_cell);
-            for (unsigned int i = 0; i < vector_dofs_per_cell; ++i)
-              {
-                const auto component =
-                  gradient_fe->system_to_component_index(i);
-                values[i] =
-                  at_nodes.normal_vector(component.second)[component.first];
-              }
-            vector_normals_solution.add(vector_local_dof_indices, values);
-          }
-      vector_normals_solution.compress(VectorOperation::add);
-    }
-  else
-    {
-      SolverGMRES<TrilinosWrappers::MPI::Vector> solver(
-        solver_control,
-        SolverGMRES<TrilinosWrappers::MPI::Vector>::AdditionalData(1000));
-      TrilinosWrappers::PreconditionAMG mass_prec;
-      mass_prec.initialize(vector_normals_matrix);
+  SolverGMRES<TrilinosWrappers::MPI::Vector> solver(
+    solver_control,
+    SolverGMRES<TrilinosWrappers::MPI::Vector>::AdditionalData(1000));
+  TrilinosWrappers::PreconditionAMG mass_prec;
+  mass_prec.initialize(vector_normals_matrix);
 
-      solver.solve(vector_normals_matrix,
-                   vector_normals_solution,
-                   vector_normals_rhs,
-                   mass_prec);
-    }
+  solver.solve(vector_normals_matrix,
+               vector_normals_solution,
+               vector_normals_rhs,
+               mass_prec);
 
   vector_constraints.distribute(vector_normals_solution);
 
-  // The summed normals of the interpolation are normalised. The projection
-  // is not: it is the normal of the discrete surface in the space of the
-  // gradients, and only with it is the Neumann datum of the collocation
-  // consistent with that surface. Normalised, the potential of the DN
-  // sample on the sphere converges at order 2 instead of 3 (Direct, three
-  // refinements: 5.2e-4 against 3.0e-5).
-  if (nodal_normals == "interpolation")
-    {
-      for (const auto i : this_cpu_set)
-        {
-          const types::global_dof_index original_index =
-            sub_wise_to_original[i];
-          std::vector<types::global_dof_index> component_indices(dim);
-          double                               normal_norm_square = 0.0;
-          for (unsigned int d = 0; d < dim; ++d)
-            {
-              component_indices[d] =
-                vec_original_to_sub_wise[d * dh.n_dofs() + original_index];
-              Assert(vector_this_cpu_set.is_element(component_indices[d]),
-                     ExcInternalError());
-              const double component =
-                vector_normals_solution[component_indices[d]];
-              normal_norm_square += component * component;
-            }
-
-          const double normal_norm = std::sqrt(normal_norm_square);
-          AssertThrow(normal_norm > 1e-14,
-                      ExcMessage("Cannot normalize a zero nodal normal."));
-          for (unsigned int d = 0; d < dim; ++d)
-            vector_normals_solution[component_indices[d]] /= normal_norm;
-        }
-      vector_normals_solution.compress(VectorOperation::insert);
-    }
+  // The projection is not normalised: it is the normal of the discrete
+  // surface in the space of the gradients, and only with it is the Neumann
+  // datum of the collocation consistent with that surface. Normalised, the
+  // potential of the DN sample on the sphere converges at order 2 instead of
+  // 3 (Direct, three refinements: 5.2e-4 against 3.0e-5).
 }
 
 template <int dim>

@@ -23,25 +23,6 @@ template <int dim>
 void
 BEMFMA<dim>::declare_parameters(ParameterHandler &prm)
 {
-  // The octree of the original FMA, which LaplaceFMM has replaced: accepted
-  // for the parameter files of upstream, and ignored.
-  prm.enter_subsection("Octree Params");
-  {
-    prm.declare_entry("Number of Octree Levels",
-                      "10",
-                      Patterns::Integer(),
-                      "Ignored: the octree of LaplaceFMM ends at Galerkin "
-                      "maximum points per leaf.");
-
-    prm.declare_entry(
-      "Maximum Number of Collocation Points per Childless Block",
-      "20",
-      Patterns::Integer(),
-      "Ignored: the octree of LaplaceFMM ends at Galerkin maximum points "
-      "per leaf.");
-  }
-  prm.leave_subsection();
-
   prm.enter_subsection("FMA Params");
   {
     prm.declare_entry(
@@ -119,10 +100,6 @@ BEMFMA<dim>::declare_parameters(ParameterHandler &prm)
       Patterns::Double(0.0, 1.0),
       "Mixed Galerkin problem through the FMM only: the opening criterion of "
       "the relaxed products; zero for that of the preconditioner.");
-    prm.declare_entry("Granularity for TBB simple for cycles",
-                      "10",
-                      Patterns::Integer(),
-                      "Ignored: a setting of the original FMA.");
   }
   prm.leave_subsection();
 }

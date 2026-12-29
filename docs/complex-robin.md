@@ -63,9 +63,7 @@ had two entries instead of three.
 The projected nodal normals are not normalised, as in upstream: the Neumann
 datum is then consistent with the discrete surface. On the DN sample the
 potential converges at order 3 with them and at order 2 with normalised
-normals (Direct, three refinements: 3.0e-5 against 5.2e-4). The normals of
-`Nodal normals = interpolation`, sums over the cells at a node, are
-normalised.
+normals (Direct, three refinements: 3.0e-5 against 5.2e-4).
 
 ## Hosted CI environment
 

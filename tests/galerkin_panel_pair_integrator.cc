@@ -194,7 +194,6 @@ main()
     finite_element,
     GalerkinSingularQuadrature::iterated_duffy,
     7,
-    4,
     0.5,
     2,
     5);

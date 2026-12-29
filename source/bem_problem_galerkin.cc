@@ -202,12 +202,7 @@ BEMProblem<dim>::assemble_galerkin_system()
     {
       pcout << "Assembling Galerkin boundary operators with order "
             << galerkin_quadrature_order << ", singular order "
-            << galerkin_singular_quadrature_order << " using "
-            << galerkin_singular_quadrature;
-      if (galerkin_singular_quadrature == "iterated_duffy")
-        pcout << " with " << galerkin_duffy_outer_subdivisions
-              << " outer subdivisions";
-      pcout << std::endl;
+            << galerkin_singular_quadrature_order << std::endl;
       dirichlet_matrix = 0.0;
 
       AffineConstraints<double> hanging_node_constraints;
@@ -218,22 +213,17 @@ BEMProblem<dim>::assemble_galerkin_system()
         DoFTools::make_hanging_node_constraints(dh, hanging_node_constraints);
       hanging_node_constraints.close();
 
-      const GalerkinSingularQuadrature singular_strategy =
-        galerkin_singular_quadrature == "iterated_duffy" ?
-          GalerkinSingularQuadrature::iterated_duffy :
-          GalerkinSingularQuadrature::sauter_schwab;
       GalerkinPanelPairIntegrator<3> integrator(
         *mapping,
         *fe,
-        singular_strategy,
+        GalerkinSingularQuadrature::sauter_schwab,
         galerkin_singular_quadrature_order,
-        galerkin_duffy_outer_subdivisions,
         galerkin_near_singular_distance_ratio,
         galerkin_near_singular_maximum_depth,
         galerkin_near_singular_quadrature_order);
       integrator.set_screening(galerkin_screening());
       integrator.set_far_field_tolerance(galerkin_far_field_tolerance);
-      const bool light = integrator.set_light_geometry(galerkin_light_geometry);
+      const bool light = integrator.set_light_geometry(true);
       integrator.set_folded_singular_order(
         galerkin_folded_singular_quadrature_order);
       integrator.set_material_singular_order(
@@ -249,7 +239,7 @@ BEMProblem<dim>::assemble_galerkin_system()
         galerkin_kinked_minimum_angle);
       integrator.set_kinked_distance_ratio(galerkin_kinked_distance_ratio);
       galerkin_rhs_from_fused_assembly =
-        galerkin_fused_rhs && galerkin_fused_dirichlet_function != nullptr;
+        galerkin_fused_dirichlet_function != nullptr;
       if (galerkin_rhs_from_fused_assembly)
         {
           exact_regularized_dirichlet_rhs = 0.0;
@@ -384,9 +374,8 @@ BEMProblem<dim>::assemble_galerkin_system()
           GalerkinPanelPairIntegrator<3> auxiliary_integrator(
             *mapping,
             *calderon_fe,
-            singular_strategy,
-            galerkin_singular_quadrature_order,
-            galerkin_duffy_outer_subdivisions);
+            GalerkinSingularQuadrature::sauter_schwab,
+            galerkin_singular_quadrature_order);
           auxiliary_integrator.set_screening(galerkin_screening());
           auxiliary_integrator.set_folded_singular_order(
             galerkin_folded_singular_quadrature_order);
@@ -457,8 +446,7 @@ BEMProblem<dim>::setup_galerkin_fmm(const Function<dim> *dirichlet_function,
             << ", opening criterion " << fma.opening_criterion() << ", at most "
             << fma.points_per_leaf() << " points per leaf; quadrature order "
             << galerkin_quadrature_order << ", near field with singular order "
-            << galerkin_singular_quadrature_order << " using "
-            << galerkin_singular_quadrature << std::endl;
+            << galerkin_singular_quadrature_order << std::endl;
       AffineConstraints<double> hanging_node_constraints;
       if (exact_geometry)
         ExactGeometry::make_mapping_hanging_node_constraints(
@@ -471,16 +459,13 @@ BEMProblem<dim>::setup_galerkin_fmm(const Function<dim> *dirichlet_function,
       GalerkinPanelPairIntegrator<3> integrator(
         *mapping,
         *fe,
-        galerkin_singular_quadrature == "iterated_duffy" ?
-          GalerkinSingularQuadrature::iterated_duffy :
-          GalerkinSingularQuadrature::sauter_schwab,
+        GalerkinSingularQuadrature::sauter_schwab,
         galerkin_singular_quadrature_order,
-        galerkin_duffy_outer_subdivisions,
         galerkin_near_singular_distance_ratio,
         galerkin_near_singular_maximum_depth,
         galerkin_near_singular_quadrature_order);
       integrator.set_screening(galerkin_screening());
-      integrator.set_light_geometry(galerkin_light_geometry);
+      integrator.set_light_geometry(true);
       integrator.set_folded_singular_order(
         galerkin_folded_singular_quadrature_order);
       integrator.set_material_singular_order(
@@ -583,21 +568,16 @@ BEMProblem<dim>::assemble_exact_galerkin_dirichlet_rhs(
         DoFTools::make_hanging_node_constraints(dh, hanging_node_constraints);
       hanging_node_constraints.close();
 
-      const GalerkinSingularQuadrature singular_strategy =
-        galerkin_singular_quadrature == "iterated_duffy" ?
-          GalerkinSingularQuadrature::iterated_duffy :
-          GalerkinSingularQuadrature::sauter_schwab;
       GalerkinPanelPairIntegrator<3> integrator(
         *mapping,
         *fe,
-        singular_strategy,
+        GalerkinSingularQuadrature::sauter_schwab,
         galerkin_singular_quadrature_order,
-        galerkin_duffy_outer_subdivisions,
         galerkin_near_singular_distance_ratio,
         galerkin_near_singular_maximum_depth,
         galerkin_near_singular_quadrature_order);
       integrator.set_screening(galerkin_screening());
-      integrator.set_light_geometry(galerkin_light_geometry);
+      integrator.set_light_geometry(true);
       integrator.set_folded_singular_order(
         galerkin_folded_singular_quadrature_order);
       integrator.set_material_singular_order(
@@ -770,21 +750,16 @@ BEMProblem<dim>::compute_energy_norm_error(
                          "single-layer formulation."));
   if constexpr (dim == 3)
     {
-      const GalerkinSingularQuadrature singular_strategy =
-        galerkin_singular_quadrature == "iterated_duffy" ?
-          GalerkinSingularQuadrature::iterated_duffy :
-          GalerkinSingularQuadrature::sauter_schwab;
       GalerkinPanelPairIntegrator<3> integrator(
         *mapping,
         *fe,
-        singular_strategy,
+        GalerkinSingularQuadrature::sauter_schwab,
         galerkin_singular_quadrature_order,
-        galerkin_duffy_outer_subdivisions,
         galerkin_near_singular_distance_ratio,
         galerkin_near_singular_maximum_depth,
         galerkin_near_singular_quadrature_order);
       integrator.set_screening(galerkin_screening());
-      integrator.set_light_geometry(galerkin_light_geometry);
+      integrator.set_light_geometry(true);
       integrator.set_folded_singular_order(
         galerkin_folded_singular_quadrature_order);
       integrator.set_material_singular_order(

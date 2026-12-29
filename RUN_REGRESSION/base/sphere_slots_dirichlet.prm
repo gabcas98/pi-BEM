@@ -7,11 +7,6 @@
 subsection BEMFMA<3>
   subsection FMA Params
     set FMA Truncation Order                  = 6
-    set Granularity for TBB simple for cycles = 10
-  end
-  subsection Octree Params
-    set Maximum Number of Collocation Points per Childless Block = 20
-    set Number of Octree Levels                                  = 10
   end
 end
 

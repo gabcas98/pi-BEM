@@ -237,19 +237,7 @@ public:
     const Point<dim>                                              &singularity,
     const Point<dim - 1> &ref_projection,
     const unsigned int    exponent,
-    const unsigned int    quadrature_order_override = 0,
-    const double          normalized_distance =
-      std::numeric_limits<double>::infinity()) const;
-
-  /// The same in 3D from the position of the reference points of the cell.
-  Quadrature<2>
-  get_quasi_singular_quadrature(
-    const std::function<Point<3>(const Point<2> &)> &position,
-    const Point<3>                                  &singularity,
-    const Point<2>                                  &ref_projection,
-    const unsigned int                               exponent,
-    const unsigned int                               quadrature_order,
-    const double                                     normalized_distance) const;
+    const unsigned int    quadrature_order_override = 0) const;
 
   /// The rule of a collocation row on a cell.
   enum class CollocationRule
@@ -1000,9 +988,8 @@ public:
   /// analytic manifolds attached to the triangulation.
   bool        exact_geometry = false;
   std::string exact_geometry_source;
-  std::string exact_geometry_map             = "projection";
-  std::string mixed_galerkin_preconditioner  = "diagonal";
-  std::string mixed_galerkin_dirichlet_datum = "projection";
+  std::string exact_geometry_map            = "projection";
+  std::string mixed_galerkin_preconditioner = "diagonal";
   /// The space of the flux (continuous on each part, or edges: broken at the
   /// sharp edges), and the angle, in degrees, beyond which an edge is sharp.
   std::string mixed_galerkin_flux_space      = "continuous";
@@ -1046,25 +1033,9 @@ public:
   /// The element, the mapping and the rules the cache was filled with.
   std::vector<double> near_field_signature;
   /// Degree of the polynomial interpolation of the exact geometry, a
-  /// MappingQCache filled by ExactGeometry::interpolate_exact_geometry, or
-  /// zero for the lowest degree that meets the tolerance; zero degree and
-  /// zero tolerance project every point.
-  unsigned int exact_geometry_degree = 0;
-  /// The degree of the interpolated exact geometry in use, as chosen.
-  unsigned int geometry_degree_in_use   = 0;
-  double       exact_geometry_tolerance = 1e-10;
-  /// Nodal normals of the collocation data and constraints: the L2
-  /// projection of the normals of the mapping (projection), or the
-  /// normals of the mapping at the nodes, averaged over the cells that
-  /// share a node (interpolation), which on a curved exact geometry are
-  /// the normals of the surface.
-  std::string nodal_normals = "projection";
-  /// The mixed Galerkin problem with the boundary data and the errors taken
-  /// at the points of the exact surface that correspond to the points of the
-  /// mesh, as for data given on a CAD model, while kernel, normals and
-  /// surface elements are those of the mesh.
-  bool boundary_data_on_exact_surface = false;
-  bool interpolate_exact_geometry     = false;
+  /// MappingQCache filled by ExactGeometry::interpolate_exact_geometry: the
+  /// lowest that meets the tolerance of reinit().
+  unsigned int geometry_degree_in_use = 0;
   std::shared_ptr<ExactGeometry::ProjectedMapping<dim - 1, dim>> exact_mapping;
   std::shared_ptr<MappingQCache<dim - 1, dim>> exact_mapping_cache;
   /// The interpolation of the previous reinit(), kept alive until the next
@@ -1113,23 +1084,19 @@ public:
   /// Mixed Galerkin relaxed products below.
   double                       mixed_galerkin_relaxation = 0.;
   std::set<types::material_id> galerkin_singular_quadrature_material_ids;
-  unsigned int                 galerkin_duffy_outer_subdivisions;
   double                       galerkin_near_singular_distance_ratio;
   unsigned int                 galerkin_near_singular_maximum_depth;
   unsigned int                 galerkin_near_singular_quadrature_order;
-  std::string                  galerkin_singular_quadrature;
   unsigned int                 quasi_singular_neumann_quadrature_order;
   unsigned int                 quasi_singular_dirichlet_quadrature_order;
   bool                         adaptive_quadrature;
-  double                       adaptive_quadrature_relative_tolerance;
-  double                       adaptive_quadrature_absolute_tolerance;
-  unsigned int                 adaptive_quadrature_max_order;
-  double                       adaptive_quadrature_order_growth;
   double                       quasi_singular_distance_ratio;
-  bool                         near_singular_subdivision;
-  double                       near_singular_subdivision_ratio;
-  unsigned int                 near_singular_subdivision_max_levels;
-
+  /// Adaptive quadrature: two successive orders of a rule, each the previous
+  /// one times the growth up to the largest, agree within the tolerances.
+  static constexpr double       adaptive_quadrature_relative_tolerance = 1e-8;
+  static constexpr double       adaptive_quadrature_absolute_tolerance = 1e-12;
+  static constexpr unsigned int adaptive_quadrature_max_order          = 128;
+  static constexpr double       adaptive_quadrature_order_growth       = 1.5;
 
   TrilinosWrappers::SparsityPattern full_sparsity_pattern;
   TrilinosWrappers::SparsityPattern calderon_sparsity_pattern;
@@ -1147,11 +1114,6 @@ public:
   TrilinosWrappers::SparseMatrix jump_matrix;
   TrilinosWrappers::SparseMatrix calderon_hypersingular_matrix;
   TrilinosWrappers::SparseMatrix calderon_mass_matrix;
-
-  std::vector<TrilinosWrappers::MPI::Vector> laplace_patch_normal_components;
-  std::vector<TrilinosWrappers::MPI::Vector>
-       laplace_patch_correction_coefficients;
-  bool laplace_patch_correction_initialized;
 
   TrilinosWrappers::MPI::Vector system_rhs;
   TrilinosWrappers::MPI::Vector exact_regularized_dirichlet_rhs;
@@ -1195,20 +1157,11 @@ public:
   TrilinosWrappers::SparsityPattern preconditioner_sparsity_pattern,
     preconditioner_complex_sparsity_pattern;
 
-  double calderon_stabilization;
-  double calderon_dual_bubble_scaling;
-
   /// compute the energy norm of the flux error after the solve; costs one
   /// extra pass over all panel pairs, so it is off by default
   bool        compute_energy_norm;
   std::string gradient_recovery;
   double      galerkin_far_field_tolerance;
-  /// Assemble the single layer and the double-layer right-hand side in one
-  /// pass over the panel pairs, sharing their quadrature.
-  bool galerkin_fused_rhs;
-  /// Evaluate the near-field rules from the reconstructed cell geometry
-  /// instead of FEValues.
-  bool galerkin_light_geometry;
   /// Set by solve() while assemble_system() runs, so that the Galerkin
   /// assembly can build the right-hand side together with the matrix; and
   /// whether it did.
@@ -1222,8 +1175,6 @@ public:
   std::vector<double>       calderon_dual_cell_areas;
 
   std::string linear_solver;
-
-  std::string mumps_ordering;
 
   std::string boundary_integral_formulation;
 
@@ -1244,9 +1195,6 @@ public:
   {
     return kernel_type == "screened" ? screened_kappa : 0.0;
   }
-
-
-  bool enforce_laplace_linear_patch;
 
 
   types::global_dof_index        preconditioner_band;

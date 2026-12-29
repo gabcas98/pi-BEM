@@ -772,20 +772,8 @@ BEMProblem<dim>::solve_galerkin_mixed(
       // Dirichlet part and at the copies next to it, the Neumann datum
       // projected in L2 on the Neumann part. The mass matrix of the whole
       // surface serves the identity terms.
-      // With the data of the exact surface on the mesh, data and errors are
-      // taken at the points, and with the normals, of the projected mapping.
-      std::shared_ptr<Mapping<dim - 1, dim>> data_mapping_owner;
-      const Mapping<dim - 1, dim>           *data_mapping = &*mapping;
-      if (boundary_data_on_exact_surface && !exact_geometry)
-        {
-          data_mapping_owner = make_exact_geometry_mapping();
-          data_mapping       = data_mapping_owner.get();
-          pcout << "Mixed Galerkin problem: boundary data and errors at the "
-                   "points of the exact surface"
-                << std::endl;
-        }
       std::vector<Point<dim>> original_points(n_original);
-      DoFTools::map_dofs_to_support_points<dim - 1, dim>(*data_mapping,
+      DoFTools::map_dofs_to_support_points<dim - 1, dim>(*mapping,
                                                          dh,
                                                          original_points);
       const auto point = [&](const types::global_dof_index e) {
@@ -839,12 +827,6 @@ BEMProblem<dim>::solve_galerkin_mixed(
                                     update_values | update_normal_vectors |
                                       update_quadrature_points |
                                       update_JxW_values);
-      FEValues<dim - 1, dim> data_values(*data_mapping,
-                                         *fe,
-                                         quadrature,
-                                         update_normal_vectors |
-                                           update_quadrature_points);
-      const bool             separate_data = data_mapping != &*mapping;
       // The mass matrix of the cells of one part, and the projection of the
       // normal trace of the gradient of the part p on them.
       const auto project_flux = [&](const bool            on_dirichlet_part,
@@ -859,8 +841,6 @@ BEMProblem<dim>::solve_galerkin_mixed(
         for (const auto &cell : dh.active_cell_iterators())
           {
             values.reinit(cell);
-            const FEValues<dim - 1, dim> &data =
-              separate_data ? (data_values.reinit(cell), data_values) : values;
             local     = 0;
             local_rhs = 0;
             for (unsigned int q = 0; q < quadrature.size(); ++q)
@@ -868,13 +848,13 @@ BEMProblem<dim>::solve_galerkin_mixed(
                 double flux_value = 0;
                 if (potential_values)
                   flux_value = on_cell(*potential[p], cell)
-                                 .value(data.quadrature_point(q));
+                                 .value(values.quadrature_point(q));
                 else
                   {
                     on_cell(*gradient[p], cell)
-                      .vector_value(data.quadrature_point(q), g);
+                      .vector_value(values.quadrature_point(q), g);
                     for (unsigned int d = 0; d < dim; ++d)
-                      flux_value += g[d] * data.normal_vector(q)[d];
+                      flux_value += g[d] * values.normal_vector(q)[d];
                   }
                 for (unsigned int i = 0; i < k; ++i)
                   {
@@ -914,36 +894,32 @@ BEMProblem<dim>::solve_galerkin_mixed(
           // instead of its interpolant; the copies on the Neumann side of the
           // interface take the value of the node of the Dirichlet part at
           // the same point, so that the potential stays continuous across it.
-          if (mixed_galerkin_dirichlet_datum == "projection")
-            {
-              const Vector<double> projected =
-                project_flux(true, nullptr, p, true);
-              std::map<std::array<long long, dim>, double> at_point;
-              const auto key = [&](const Point<dim> &x) {
-                std::array<long long, dim> k;
-                for (unsigned int d = 0; d < dim; ++d)
-                  k[d] = std::llround(x[d] * 1e9);
-                return k;
-              };
-              for (types::global_dof_index e = 0; e < n; ++e)
-                if (role[e] == flux)
-                  {
-                    u_data[p][e]            = projected[e];
-                    at_point[key(point(e))] = projected[e];
-                  }
-              for (types::global_dof_index e = 0; e < n; ++e)
-                if (role[e] == known_potential)
-                  {
-                    const auto twin = at_point.find(key(point(e)));
-                    if (twin != at_point.end())
-                      u_data[p][e] = twin->second;
-                  }
-              constraints.distribute(u_data[p]);
-              if (p == 0)
-                pcout << "Mixed Galerkin problem: Dirichlet datum by its L2 "
-                         "projection"
-                      << std::endl;
-            }
+          const Vector<double> projected = project_flux(true, nullptr, p, true);
+          std::map<std::array<long long, dim>, double> at_point;
+          const auto key = [&](const Point<dim> &x) {
+            std::array<long long, dim> k;
+            for (unsigned int d = 0; d < dim; ++d)
+              k[d] = std::llround(x[d] * 1e9);
+            return k;
+          };
+          for (types::global_dof_index e = 0; e < n; ++e)
+            if (role[e] == flux)
+              {
+                u_data[p][e]            = projected[e];
+                at_point[key(point(e))] = projected[e];
+              }
+          for (types::global_dof_index e = 0; e < n; ++e)
+            if (role[e] == known_potential)
+              {
+                const auto twin = at_point.find(key(point(e)));
+                if (twin != at_point.end())
+                  u_data[p][e] = twin->second;
+              }
+          constraints.distribute(u_data[p]);
+          if (p == 0)
+            pcout << "Mixed Galerkin problem: Dirichlet datum by its L2 "
+                     "projection"
+                  << std::endl;
           // The potential at the hanging nodes of the Neumann side of the
           // interface: the datum of the coarse Dirichlet cell at the node.
           for (const auto &[e, entries] : interface_known)
@@ -1048,11 +1024,8 @@ BEMProblem<dim>::solve_galerkin_mixed(
         auto result = std::make_unique<GalerkinPanelPairIntegrator<3>>(
           *mapping,
           *fe,
-          galerkin_singular_quadrature == "iterated_duffy" ?
-            GalerkinSingularQuadrature::iterated_duffy :
-            GalerkinSingularQuadrature::sauter_schwab,
+          GalerkinSingularQuadrature::sauter_schwab,
           galerkin_singular_quadrature_order,
-          galerkin_duffy_outer_subdivisions,
           galerkin_near_singular_distance_ratio,
           galerkin_near_singular_maximum_depth,
           galerkin_near_singular_quadrature_order);
@@ -1061,7 +1034,7 @@ BEMProblem<dim>::solve_galerkin_mixed(
           result->set_helmholtz(helmholtz_wavenumber, false);
         else
           result->set_screening(galerkin_screening());
-        result->set_light_geometry(galerkin_light_geometry);
+        result->set_light_geometry(true);
         result->set_folded_singular_order(
           galerkin_folded_singular_quadrature_order);
         result->set_material_singular_order(
@@ -2366,11 +2339,6 @@ BEMProblem<dim>::solve_galerkin_mixed(
                                               update_normal_vectors |
                                               update_quadrature_points |
                                               update_JxW_values);
-        FEValues<dim - 1, dim> error_data_values(*data_mapping,
-                                                 *fe,
-                                                 error_quadrature,
-                                                 update_normal_vectors |
-                                                   update_quadrature_points);
         // PIBEM_MIXED_ERROR_DUMP=file: one line per cell, its center, whether
         // it is a Dirichlet cell and touches a double node, its squared
         // errors and squared norm, and the squared error of the best
@@ -2398,10 +2366,6 @@ BEMProblem<dim>::solve_galerkin_mixed(
                 Vector<double>     local_rhs(fe->dofs_per_cell);
                 double             local_square = 0;
                 error_values.reinit(cell);
-                const FEValues<dim - 1, dim> &error_data =
-                  separate_data ?
-                    (error_data_values.reinit(cell), error_data_values) :
-                    error_values;
                 const auto &cell_dofs = indices_of(cell);
                 const bool  dirichlet = is_dirichlet_cell(cell);
                 bool        at_edge   = false;
@@ -2426,10 +2390,11 @@ BEMProblem<dim>::solve_galerkin_mixed(
                     if (dirichlet)
                       {
                         on_cell(*gradient[p], cell)
-                          .vector_value(error_data.quadrature_point(q), g);
+                          .vector_value(error_values.quadrature_point(q), g);
                         exact_value = 0;
                         for (unsigned int d = 0; d < dim; ++d)
-                          exact_value += g[d] * error_data.normal_vector(q)[d];
+                          exact_value +=
+                            g[d] * error_values.normal_vector(q)[d];
                         flux_error += (value - exact_value) *
                                       (value - exact_value) *
                                       error_values.JxW(q);
@@ -2468,8 +2433,9 @@ BEMProblem<dim>::solve_galerkin_mixed(
                       }
                     else
                       {
-                        exact_value = on_cell(*potential[p], cell)
-                                        .value(error_data.quadrature_point(q));
+                        exact_value =
+                          on_cell(*potential[p], cell)
+                            .value(error_values.quadrature_point(q));
                         potential_error += (value - exact_value) *
                                            (value - exact_value) *
                                            error_values.JxW(q);
@@ -2488,10 +2454,11 @@ BEMProblem<dim>::solve_galerkin_mixed(
                               flux_value += error_values.shape_value(i, q) *
                                             t_full[p][cell_dofs[i]];
                             on_cell(*gradient[p], cell)
-                              .vector_value(error_data.quadrature_point(q), g);
+                              .vector_value(error_values.quadrature_point(q),
+                                            g);
                             for (unsigned int d = 0; d < dim; ++d)
                               exact_flux +=
-                                g[d] * error_data.normal_vector(q)[d];
+                                g[d] * error_values.normal_vector(q)[d];
                             robin_flux_error += (flux_value - exact_flux) *
                                                 (flux_value - exact_flux) *
                                                 error_values.JxW(q);

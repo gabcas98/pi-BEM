@@ -3,12 +3,6 @@
 subsection BEMFMA<3>
   subsection FMA Params
     set FMA Truncation Order                  = 6
-    set Granularity for TBB simple for cycles = 10
-  end
-
-  subsection Octree Params
-    set Maximum Number of Collocation Points per Childless Block = 20
-    set Number of Octree Levels                                  = 10
   end
 
 end
@@ -20,9 +14,6 @@ subsection BEMProblem<3>
   set Mapping Q Degree                = 2
   set Mapping Type                    = Q
   set Preconditioner                  = Jacobi
-  set Calderon stabilization          = 1.0
-  set Calderon dual bubble scaling    = 1.0
-  set Galerkin component RHS diagnostics = false
   # Energy norm of the flux error, |lambda - lambda_h|_V. This is the
   # norm in which the Galerkin method for the first-kind equation is
   # quasi-optimal; the L2 norm is not, so on a graded mesh only this
@@ -30,10 +21,6 @@ subsection BEMProblem<3>
   # the energy distance to the best L2 projection, taken from the
   # assembled operator and therefore exact.
   set Compute energy norm error       = false
-  # Per-component, per-material and radial breakdowns of the error.
-  # Useful when locating where the error concentrates; about thirty
-  # lines of output, so off by default.
-  set Detailed error diagnostics      = false
   # How the surface gradient is recovered: the L2 projection of the
   # gradient rebuilt from the discrete fields, or the hypersingular
   # boundary integral equation. The second is not yet usable with
@@ -42,33 +29,7 @@ subsection BEMProblem<3>
   set Gradient recovery               = weak
   set Solution method                 = Direct
   set Linear solver                   = CG
-  set MUMPS ordering                  = QAMD
   set Boundary integral formulation   = galerkin
-  set Galerkin Neumann formulation    = single_layer
-  set Galerkin adjoint continuity     = material_wise
-  set Galerkin adjoint component weighting = false
-  set Galerkin adjoint primary material id = 1
-  set Galerkin adjoint primary material ids =
-  set Galerkin adjoint primary eta scale = 64.0
-  set Galerkin adjoint secondary eta scale = 1.0
-  set Galerkin adjoint local eta scaling = false
-  set Galerkin adjoint dual residual stabilization = false
-  set Galerkin adjoint dual residual lift = single_layer
-  set Galerkin adjoint block completion = false
-  set Galerkin adjoint hybrid system     = false
-  set Galerkin hybrid exact trace diagnostics = false
-  set Galerkin analytical hypersingular RHS = false
-  set Galerkin hybrid conforming complement = false
-  set Galerkin hybrid complement mass regularization = 0.0
-  set Galerkin hybrid local mass regularization = 0.0
-  set Galerkin hybrid local fluctuation regularization = 0.0
-  set Galerkin hybrid local jump regularization = 0.0
-  set Galerkin hybrid local jump h scaling = true
-  set Galerkin hybrid local mass material id = 3
-  set Galerkin hybrid local mass radius min = 0.35
-  set Galerkin hybrid local mass radius max = 1.5
-  set Galerkin hybrid first-kind polishing steps = 0
-  set Galerkin hybrid first-kind polishing relaxation = 0.25
   set Kernel type                     = laplace
   # nodal              : half the mass term plus the plain double layer.
   # exact_regularized  : the double layer regularized with phi(y)-phi(x).
@@ -84,10 +45,6 @@ subsection BEMProblem<3>
   #                      constructions, which bounds how much of the
   #                      error comes from the right-hand side.
   set Dirichlet RHS treatment         = exact_regularized
-  set Hypersingular correction steps  = 0
-  set Hypersingular correction relaxation = 1.0
-  set Hypersingular correction maximum relative update = 0.25
-  set Enforce Laplace linear patch      = false
   set Screened Kappa                  = 0.5
 
   subsection Grid Refinement
@@ -97,26 +54,16 @@ subsection BEMProblem<3>
 
   subsection Quadrature rules
     set Galerkin quadrature order              = 6
-    set Galerkin singular quadrature           = sauter_schwab
     set Galerkin singular quadrature order     = 7
-    set Galerkin Duffy outer subdivisions      = 4
     set Galerkin near singular distance ratio  = 0.5
     set Galerkin near singular maximum depth   = 6
     set Galerkin near singular quadrature order = 4
     set Quadrature order                       = 10
     set Quadrature type                        = gauss
     set Adaptive quadrature                    = true
-    set Adaptive quadrature absolute tolerance = 1.e-12
-    set Adaptive quadrature maximum order      = 128
-    set Adaptive quadrature order growth       = 1.5
-    set Adaptive quadrature relative tolerance = 1.e-8
     set Quasi singular distance ratio          = 2.0
-    set Near singular subdivision              = false
-    set Near singular subdivision ratio        = 0.25
-    set Near singular subdivision maximum levels = 10
     set Quasi singular Dirichlet quadrature order = 8
     set Quasi singular Neumann quadrature order   = 8
-    set Quasi singular quadrature order           = 8
     set Singular quadrature order                 = 40
   end
 

@@ -46,20 +46,14 @@ main()
   const auto square  = std::next(rhombus);
   const auto beyond  = std::next(square);
 
-  const auto rule =
-    [&](const unsigned int order, const bool adapt, const double ratio = 0.3) {
-      GalerkinPanelPairIntegrator<3> integrator(
-        mapping,
-        fe,
-        GalerkinSingularQuadrature::sauter_schwab,
-        order,
-        4,
-        0.5,
-        6,
-        4);
-      integrator.set_singular_adaptation(adapt, ratio);
-      return integrator;
-    };
+  const auto rule = [&](const unsigned int order,
+                        const bool         adapt,
+                        const double       ratio = 0.3) {
+    GalerkinPanelPairIntegrator<3> integrator(
+      mapping, fe, GalerkinSingularQuadrature::sauter_schwab, order, 0.5, 6, 4);
+    integrator.set_singular_adaptation(adapt, ratio);
+    return integrator;
+  };
   // Largest difference of the blocks V, K and W, relative to the largest
   // entry of each.
   const auto difference = [&](const FullMatrix<double> &x,

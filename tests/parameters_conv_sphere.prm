@@ -5,10 +5,6 @@ subsection BEMFMA<3>
     set FMA Truncation Order = 2
   end
 
-  subsection Octree Params
-    set Number of Octree Levels = 10
-  end
-
 end
 
 

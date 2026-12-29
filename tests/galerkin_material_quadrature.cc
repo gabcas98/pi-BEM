@@ -32,11 +32,11 @@ main()
   const auto                     a = dh.begin_active();
   const auto                     b = std::next(a);
   GalerkinPanelPairIntegrator<3> low(
-    mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 3, 4, 0.5, 6, 4);
+    mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 3, 0.5, 6, 4);
   GalerkinPanelPairIntegrator<3> high(
-    mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 8, 4, 0.5, 6, 4);
+    mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 8, 0.5, 6, 4);
   GalerkinPanelPairIntegrator<3> selected(
-    mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 3, 4, 0.5, 6, 4);
+    mapping, fe, GalerkinSingularQuadrature::sauter_schwab, 3, 0.5, 6, 4);
   selected.set_folded_singular_order(8);
   const auto baseline = low.integrate_single_double_hypersingular(a, b, 4);
   const auto folded   = selected.integrate_single_double_hypersingular(a, b, 4);

@@ -72,7 +72,6 @@ public:
     const GalerkinSingularQuadrature             singular_quadrature =
       GalerkinSingularQuadrature::sauter_schwab,
     const unsigned int singular_order                 = 0,
-    const unsigned int duffy_outer_subdivisions       = 4,
     const double       near_singular_distance_ratio   = 0.0,
     const unsigned int near_singular_maximum_depth    = 0,
     const unsigned int near_singular_quadrature_order = 0);
@@ -1419,16 +1418,17 @@ private:
   /// The smallest distance of the sample points of two patches over the
   /// larger of their diameters.
   double
-                       separation_ratio(const CellIterator   &test_cell,
-                                        const ReferencePatch &test_patch,
-                                        const CellIterator   &trial_cell,
-                                        const ReferencePatch &trial_patch) const;
-  const unsigned int   duffy_outer_subdivisions;
-  const double         near_singular_distance_ratio;
-  const unsigned int   near_singular_maximum_depth;
-  const unsigned int   near_singular_quadrature_order;
-  mutable unsigned int near_singular_pairs;
-  mutable unsigned int near_singular_leaves;
+  separation_ratio(const CellIterator   &test_cell,
+                   const ReferencePatch &test_patch,
+                   const CellIterator   &trial_cell,
+                   const ReferencePatch &trial_patch) const;
+  /// Of the outer rule of iterated_duffy.
+  static constexpr unsigned int duffy_outer_subdivisions = 4;
+  const double                  near_singular_distance_ratio;
+  const unsigned int            near_singular_maximum_depth;
+  const unsigned int            near_singular_quadrature_order;
+  mutable unsigned int          near_singular_pairs;
+  mutable unsigned int          near_singular_leaves;
   /** A panel-pair quadrature rule together with the FEValues that evaluate
    * it. The reference points of a singular pair depend only on the pair
    * type, the order and which local vertices are shared - never on the cells
