@@ -325,7 +325,7 @@ enables them.
 |---|---|
 | `PIBEM_NEAR_PROFILE` | Prints the time of the near field by stage and the parts of the integrator, summed over the processes. |
 | `PIBEM_NEAR_MEMORY` | Prints the memory of the process and the rule cache every 2000 near pairs. |
-| `PIBEM_NO_CONGRUENCE` | Integrates every near pair instead of reusing the block of a congruent pair. |
+| `PIBEM_NO_CONGRUENCE` | Integrates every near pair instead of reusing the block of a congruent pair (a translate, of the same size). |
 | `PIBEM_NO_PAIR_CACHE` | Turns off the cache of the singular rules of full panels. |
 | `PIBEM_UNFUSED_ROWS` | Uses three separate FMM evaluations for the rows of the mixed problem instead of the fused pass. |
 | `PIBEM_CALDERON_DIPOLE_KT` | Computes K' from three dipole sums. |

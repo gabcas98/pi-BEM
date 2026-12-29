@@ -292,8 +292,10 @@ GalerkinCalderonFMMOperator::reinit(
   // invariant under translations. A pair is keyed by the quadrature points
   // of its two cells relative to the first one of the test cell, rounded to
   // 1e-9 of the size of that cell (which fixes the configuration, the rules
-  // and the order of the shape functions), by its normals and by the
-  // materials of its cells, through two 64-bit hashes; a process integrates
+  // and the order of the shape functions), by that size, since on flat faces
+  // the refined cells are the coarse ones on a smaller scale and the blocks
+  // depend on it, by its normals and by the materials of its cells, through
+  // two 64-bit hashes; a process integrates
   // the first pair of each class it meets and uses its block for the
   // others.
   struct CongruenceHash
@@ -322,6 +324,7 @@ GalerkinCalderonFMMOperator::reinit(
       h2 ^= v + 0x94d049bb133111ebull + (h2 << 7) + (h2 >> 3);
       h2 *= 0x94d049bb133111ebull;
     };
+    mix(std::llround(std::log(size) * 1e9));
     for (const unsigned int c : {t, r})
       {
         mix(cells[c]->material_id());

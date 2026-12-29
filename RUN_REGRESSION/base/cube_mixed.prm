@@ -1,0 +1,67 @@
+# The mixed problem on grids/coarse_cube, a truncated pyramid with flat faces
+# whose cells share the nodes of its edges: Dirichlet conditions on the three
+# faces of the coordinate planes, Neumann conditions on the others, and a
+# harmonic potential that is not a polynomial.
+subsection BEMFMA<3>
+  subsection FMA Params
+    set FMA Truncation Order = 6
+  end
+end
+
+subsection BEMProblem<3>
+  set Boundary integral formulation = galerkin
+  set Linear solver                 = CG
+  set Mapping Q Degree              = 1
+  set Mapping Type                  = FE
+  set Preconditioner                = BlockJacobi
+  set Solution method               = Direct
+  subsection Quadrature rules
+    set Quadrature order          = 4
+    set Quadrature type           = gauss
+    set Singular quadrature order = 5
+  end
+  subsection Solver
+    set Max steps = 1000
+    set Tolerance = 1.e-10
+  end
+  subsection Scalar Finite Element
+    set Finite Element type  = FEQ
+    set Finite element order = 2
+  end
+  subsection Vector Finite Element
+    set Finite Element type  = FEQ
+    set Finite element order = 2
+  end
+end
+
+subsection BoundaryConditions<3>
+  set Output file name = result
+  subsection Potential 0 0 3d
+    set Function expression = exp(sqrt(2)*z)*sin(x)*cos(y)
+    set Variable names      = x,y,z,t
+  end
+  subsection Wind function 0 0 3d
+    set Function expression = exp(sqrt(2)*z)*cos(x)*cos(y); -exp(sqrt(2)*z)*sin(x)*sin(y); sqrt(2)*exp(sqrt(2)*z)*sin(x)*cos(y)
+    set Variable names      = x,y,z,t
+  end
+end
+
+subsection ComputationalDomain<3>
+  set Input grid format                     = inp
+  set Input grid name                       = ../grids/coarse_cube
+  set Number of cycles                      = 2
+  set Surface curvature adaptive refinement = false
+  set Use iges surfaces and curves          = false
+  subsection Boundary Conditions ID Numbers
+    set Dirichlet boundary ids        = 1
+    set Neumann boundary ids          = 0
+    set Robin boundary ids            =
+    set Manifold to boundary slot map = 0,0, 1,0
+  end
+end
+
+subsection Driver<3>
+  set Initial refinement level = 1
+  set Potential components     = 1
+  set Set Global Refinement    = true
+end
