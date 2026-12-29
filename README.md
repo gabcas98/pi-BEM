@@ -60,6 +60,9 @@ Every upstream feature remains available.
 
 - **Finite elements.** Both formulations use continuous (`FEQ`) or
   discontinuous elements of any order; the mixed Galerkin problem needs `FEQ`.
+  There `Mixed Galerkin flux space = edges` lets the flux jump at the sharp
+  edges of a mesh without double nodes
+  ([docs/settings.md](docs/settings.md#sharp-edges-without-double-nodes-bemproblem3)).
   In collocation, discontinuous elements with Dirichlet conditions must have
   their nodes inside the cells (`FEDGQGauss`)
   ([docs/settings.md](docs/settings.md)). The geometry can be mapped with `FE`
@@ -289,6 +292,7 @@ The other files in `RUN_REGRESSION/base/` cover more cases:
 | File | Problem |
 |---|---|
 | `naca_mixed.prm` | mixed problem on the NACA 0012 wing, CAD geometry, FMM, Calderón preconditioner |
+| `cube_mixed.prm` | mixed problem on flat faces with sharp edges, no CAD files |
 | `g_p1_bal0_weak.prm`, `g_p2_bal0_weak.prm` | Galerkin Dirichlet problem on a sphere in a box |
 | `screened_p2_bal0_weak.prm` | screened kernel, Dirichlet problem |
 | `sphere_screened_robin.prm` | screened kernel, mixed problem with a Robin part |
@@ -339,7 +343,13 @@ solved:
   December 2026 three more cases of the collocation gave wrong solutions:
   `Linear solver = MUMPS` with Robin conditions, `Preconditioner = Calderon`
   with `Direct` (now refused), and `FEDGQ` elements with Dirichlet conditions
-  (now refused).
+  (now refused). In the same period the mixed Galerkin problem with `FMA` and
+  adaptive refinement could be wrong on flat faces, from the second or third
+  refinement on: check such results against `Direct`, or run them again.
+- **Sharp edges.** The flux is discontinuous there. The mesh needs double
+  nodes on them, or the mixed Galerkin problem
+  `Mixed Galerkin flux space = edges`; with Dirichlet conditions everywhere,
+  `FEDGQ` elements do as well.
 - **Further reading.**
   [docs/complex-robin.md](docs/complex-robin.md) describes components,
   slots and Robin conditions. [docs/settings.md](docs/settings.md) gives
@@ -351,20 +361,21 @@ solved:
 - **ctest.** Run `ctest` in the build directory. It runs:
   - unit tests of the integrator, the expansions, the quadrature and the
     CAD maps;
-  - twenty-nine solver tests (`tests/solver_*.cc`), cases of the regression
+  - thirty-one solver tests (`tests/solver_*.cc`), cases of the regression
     suite on 2 processes. They cover the Dirichlet and the mixed problem
     with the Laplace and the screened kernel, Robin conditions, components
     and slots, the complex problem in both formulations, the collocation
     FMM with the three kernels, the dense LU, the two-level
     preconditioner, the Calderón preconditioners of the Dirichlet
     problem, the block low-rank LU, MUMPS, a free surface, the NACA wing on
-    the exact geometry, and the settings that the program refuses. In Debug,
-    sixteen of them run on a coarser mesh.
+    the exact geometry, sharp edges without double nodes, adaptive
+    refinement, and the settings that the program refuses. In Debug,
+    seventeen of them run on a coarser mesh.
 
   The CI runs ctest in Debug and Release on every push to `master` and
   `fmm-galerkin`.
 - **Regression suite.**
-  `python3 RUN_REGRESSION/run_regression.py` runs 43 cases on 8 processes,
+  `python3 RUN_REGRESSION/run_regression.py` runs 45 cases on 8 processes,
   in about five minutes. It compares the load vector and the norm of `V` to
   1e-12, and the errors to 1e-5, with `RUN_REGRESSION/reference.json`.
   - `--update` stores new references.
