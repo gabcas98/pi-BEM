@@ -325,6 +325,39 @@ solved:
 | Screened kernel | `Kernel type = screened`, `Screened Kappa = κ` | as with the Laplace kernel |
 | Helmholtz kernel | `Kernel type = helmholtz`, `Helmholtz wavenumber = k`, a complex potential (`Complex components`), `Solution method = Direct` | GMRES on the complex collocation system, or on the mixed Galerkin system |
 
+**Which one is faster.** For a mixed problem with the Laplace kernel, start
+from the collocation with the FMM and elements of order 2. The Galerkin
+formulation is more accurate on the same mesh and takes longer. Both were run
+on meshes with double nodes at the sharp edges, on 8 processes, with elements
+of order 2:
+
+| Case | Method | Solve | Flux L2 error |
+|---|---|---|---|
+| Cube, 6534 nodes | collocation, FMM | 1.5 s | 4.1e-5 |
+| | collocation, dense, GMRES | 1.9 s | 4.1e-5 |
+| | collocation, dense, MUMPS | 15 s | 4.1e-5 |
+| | Galerkin, FMM | 5.4 s | 2.4e-5 |
+| | Galerkin, dense | 14.5 s | 2.2e-5 |
+| Cube, 25 350 nodes | collocation, FMM | 4.9 s | 7.3e-6 |
+| | Galerkin, FMM | 26 s | 6.6e-6 |
+| NACA wing, 12 291 nodes | collocation, FMM | 16 s | 7.5e-3 |
+| | Galerkin, FMM | 38 s | 4.9e-3 |
+
+- The collocation uses `FMA Truncation Order = 10`: with order 7, which the
+  mesh asks for at 6534 nodes, the flux error is a third larger.
+  The Galerkin formulation uses on the cube the
+  [faster settings](docs/settings.md#the-same-error-in-less-time).
+- The error on the cube is that of the unknown flux, relative to its norm; on
+  the wing it covers the whole surface, with the exact geometry, and the
+  Galerkin one is that of the best approximation. The errors of the potential
+  are the same on the cube; on the wing the Galerkin one is 1.6 times smaller
+  in the L2 norm and 1.7 times larger at its maximum.
+- Use the Galerkin formulation where the cells share the nodes of sharp edges,
+  without double nodes: with 1538 nodes the collocation leaves 30% of error on
+  the flux of the cube, and `Mixed Galerkin flux space = edges` 0.012%. Use it
+  also where the mesh is given and the flux must be as accurate as it allows.
+- Elements of order 1 are slower for the same error with both.
+
 - **Multipole method.** `Solution method = FMA` turns it on, in 3D. Its
   parameters are in `BEMFMA<3>/FMA Params`. `Direct` assembles the matrices
   and still solves iteratively, unless `Linear solver` is `LU` (complex
