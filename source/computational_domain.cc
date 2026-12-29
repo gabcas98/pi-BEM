@@ -2194,6 +2194,32 @@ ComputationalDomain<dim>::make_edges_conformal(
                 }
             }
 
+          // Conforming edges sharper than sharp_edge_angle: the coarse cell
+          // of a hanging node there is refined too, as at double nodes.
+          if (sharp_edge_angle < 180.)
+            for (const auto &cell : tria.active_cell_iterators())
+              for (const unsigned int f : cell->face_indices())
+                if (!cell->at_boundary(f) && cell->face(f)->has_children())
+                  {
+                    const Point<dim> middle = cell->face(f)->center();
+                    Tensor<1, dim>   edge =
+                      cell->face(f)->vertex(1) - cell->face(f)->vertex(0);
+                    edge /= edge.norm();
+                    // From the edge into each of the two sides.
+                    const auto inwards = [&](const Point<dim> &center) {
+                      Tensor<1, dim> direction = center - middle;
+                      direction -= (direction * edge) * edge;
+                      return direction / direction.norm();
+                    };
+                    if (-(inwards(cell->center()) *
+                          inwards(cell->neighbor(f)->center())) <
+                        std::cos(sharp_edge_angle * numbers::PI / 180.))
+                      {
+                        cell->set_refine_flag();
+                        to_restore = true;
+                      }
+                  }
+
           if (to_restore)
             {
               tria.prepare_coarsening_and_refinement();

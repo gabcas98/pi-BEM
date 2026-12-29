@@ -255,6 +255,18 @@ CASES = {
                                     'Mixed Galerkin error indicator': 'jumps',
                                     'Mixed Galerkin refinement fraction': '0.5'},
                                    MIXED),
+    # A mesh whose cells share the nodes of its sharp edges, with the flux
+    # broken there: quadratic elements with the matrices, and linear ones with
+    # the multipole method and three adaptive cycles, whose cells on the flat
+    # faces are the same at different scales.
+    'cube_edges_p2_dense': ('cube_mixed.prm',
+                            {'Mixed Galerkin flux space': 'edges'}, MIXED),
+    'cube_edges_adaptive_p1_fmm': ('cube_mixed.prm',
+                                   {'Mixed Galerkin flux space': 'edges',
+                                    'Solution method': 'FMA',
+                                    'Finite element order': '1',
+                                    'Set Global Refinement': 'false',
+                                    'Number of cycles': '3'}, MIXED),
     # A Robin datum that is not zero with the multipole method: it enters
     # the far field through the expansions of the right-hand side.
     'robin_real_fma': ('sphere_real_robin.prm', {},

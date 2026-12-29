@@ -1003,6 +1003,10 @@ public:
   std::string exact_geometry_map             = "projection";
   std::string mixed_galerkin_preconditioner  = "diagonal";
   std::string mixed_galerkin_dirichlet_datum = "projection";
+  /// The space of the flux (continuous on each part, or edges: broken at the
+  /// sharp edges), and the angle, in degrees, beyond which an edge is sharp.
+  std::string mixed_galerkin_flux_space      = "continuous";
+  double      mixed_galerkin_flux_edge_angle = 30.;
   /// Error indicators of the mixed Galerkin problem for adaptive
   /// refinement (none, jumps, exact), the fraction of their sum that the
   /// marked cells carry, and their values on the active cells after a

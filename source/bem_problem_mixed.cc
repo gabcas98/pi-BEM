@@ -30,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -329,6 +330,10 @@ BEMProblem<dim>::solve_galerkin_mixed(
           *mapping, dh, hanging_node_constraints);
       else
         DoFTools::make_hanging_node_constraints(dh, hanging_node_constraints);
+      // Before the chains are resolved, every hanging node depends on the
+      // nodes of its coarse cell only.
+      AffineConstraints<double> coarse_cell_constraints;
+      coarse_cell_constraints.copy_from(hanging_node_constraints);
       hanging_node_constraints.close();
 
       const auto is_dirichlet_cell = [&](const auto &cell) {
@@ -358,6 +363,7 @@ BEMProblem<dim>::solve_galerkin_mixed(
       for (types::global_dof_index i = 0; i < n_original; ++i)
         if (original_on_dirichlet[i] && original_on_neumann[i])
           copy_of[i] = n++;
+      const types::global_dof_index        n_interface = n - n_original;
       std::vector<types::global_dof_index> original(n);
       for (types::global_dof_index e = 0; e < n; ++e)
         original[e] = e;
@@ -378,6 +384,153 @@ BEMProblem<dim>::solve_galerkin_mixed(
             for (auto &i : indices)
               i = neumann_index(i);
         }
+
+      // The coarse cell of every hanging node.
+      std::vector<unsigned int> coarse_cell_of(n_original,
+                                               numbers::invalid_unsigned_int);
+      {
+        std::vector<types::global_dof_index> face_dofs(fe->dofs_per_face);
+        for (const auto &cell : dh.active_cell_iterators())
+          for (const unsigned int f : cell->face_indices())
+            if (!cell->at_boundary(f) && cell->face(f)->has_children())
+              for (unsigned int c = 0; c < cell->face(f)->n_children(); ++c)
+                {
+                  cell->face(f)->child(c)->get_dof_indices(face_dofs);
+                  for (const auto i : face_dofs)
+                    if (hanging_node_constraints.is_constrained(i))
+                      coarse_cell_of[i] = cell->active_cell_index();
+                }
+      }
+
+      // Mixed Galerkin flux space = edges: the flux jumps where the normal
+      // does, so the cells around a node on a sharp edge get an index for
+      // each side of the edge, as at the double nodes of a mesh that has
+      // them. On the Dirichlet part the flux of the two sides is then two
+      // unknowns; on the Neumann part the datum has two values, and the
+      // potential is the same on the copies.
+      const bool        break_at_edges = mixed_galerkin_flux_space == "edges";
+      std::vector<char> free_of_coarse_cell(n, 0);
+      if (break_at_edges)
+        {
+          // The conormals of the two sides at the middle of an edge are
+          // opposite where the surface is smooth.
+          const QMidpoint<dim - 2>   middle;
+          FEFaceValues<dim - 1, dim> face_a(*mapping,
+                                            *fe,
+                                            middle,
+                                            update_normal_vectors),
+            face_b(*mapping, *fe, middle, update_normal_vectors);
+          FESubfaceValues<dim - 1, dim> subface_a(*mapping,
+                                                  *fe,
+                                                  middle,
+                                                  update_normal_vectors);
+          const double                  smooth =
+            std::cos(mixed_galerkin_flux_edge_angle * numbers::PI / 180.);
+          // Groups of pairs of a cell and one of its nodes: those of cells
+          // joined by a smooth edge, or on both sides of a part, are one.
+          std::vector<unsigned int> group(cell_indices.size() * k);
+          std::iota(group.begin(), group.end(), 0U);
+          const auto root = [&](unsigned int a) {
+            while (group[a] != a)
+              a = group[a] = group[group[a]];
+            return a;
+          };
+          const auto join = [&](const unsigned int a, const unsigned int b) {
+            for (unsigned int i = 0; i < k; ++i)
+              for (unsigned int j = 0; j < k; ++j)
+                if (cell_indices[a][i] == cell_indices[b][j])
+                  {
+                    const unsigned int first       = root(a * k + i),
+                                       second      = root(b * k + j);
+                    group[std::max(first, second)] = std::min(first, second);
+                  }
+          };
+          // The hanging nodes at sharp edges of the Dirichlet part, with
+          // their fine cells: the flux there does not follow the coarse
+          // cell. On the Neumann part the potential does, and the flux is
+          // left continuous across the edges with hanging nodes.
+          std::set<std::pair<unsigned int, types::global_dof_index>> loose;
+          std::vector<types::global_dof_index> face_dofs(fe->dofs_per_face);
+          for (const auto &cell : dh.active_cell_iterators())
+            for (const unsigned int f : cell->face_indices())
+              {
+                if (cell->at_boundary(f) || cell->neighbor_is_coarser(f))
+                  continue;
+                const unsigned int a         = cell->active_cell_index();
+                const bool         dirichlet = is_dirichlet_cell(cell);
+                if (!cell->face(f)->has_children())
+                  {
+                    const auto neighbor = cell->neighbor(f);
+                    if (neighbor->active_cell_index() < a ||
+                        is_dirichlet_cell(neighbor) != dirichlet)
+                      continue;
+                    face_a.reinit(cell, f);
+                    face_b.reinit(neighbor, cell->neighbor_of_neighbor(f));
+                    if (-(face_a.normal_vector(0) * face_b.normal_vector(0)) >=
+                        smooth)
+                      join(a, neighbor->active_cell_index());
+                    continue;
+                  }
+                for (unsigned int s = 0; s < cell->face(f)->n_children(); ++s)
+                  {
+                    const auto child = cell->neighbor_child_on_subface(f, s);
+                    if (is_dirichlet_cell(child) != dirichlet)
+                      continue;
+                    subface_a.reinit(cell, f, s);
+                    face_b.reinit(child, cell->neighbor_of_neighbor(f));
+                    if (!dirichlet || -(subface_a.normal_vector(0) *
+                                        face_b.normal_vector(0)) >= smooth)
+                      {
+                        join(a, child->active_cell_index());
+                        continue;
+                      }
+                    cell->face(f)->child(s)->get_dof_indices(face_dofs);
+                    for (const auto i : face_dofs)
+                      if (hanging_node_constraints.is_constrained(i))
+                        loose.emplace(child->active_cell_index(), i);
+                  }
+              }
+          // The first group of each index keeps it.
+          std::map<unsigned int, types::global_dof_index> index_of_group;
+          std::vector<char>                               taken(n, 0);
+          const types::global_dof_index                   n_before = n;
+          for (auto &indices : cell_indices)
+            for (unsigned int j = 0; j < k; ++j)
+              {
+                const unsigned int c =
+                  static_cast<unsigned int>(&indices - cell_indices.data());
+                const types::global_dof_index i = indices[j];
+                const auto [it, first] =
+                  index_of_group.try_emplace(root(c * k + j), i);
+                if (first && taken[i])
+                  {
+                    it->second = n++;
+                    original.push_back(original[i]);
+                    free_of_coarse_cell.push_back(0);
+                  }
+                taken[i]   = 1;
+                indices[j] = it->second;
+                if (loose.count({c, original[i]}) > 0)
+                  free_of_coarse_cell[it->second] = 1;
+              }
+          pcout << "Mixed Galerkin problem: flux broken at the edges of more "
+                   "than "
+                << mixed_galerkin_flux_edge_angle << " degrees, "
+                << n - n_before << " degrees of freedom more" << std::endl;
+        }
+      // All the indices at a degree of freedom of the mesh, and the one of
+      // a cell.
+      std::vector<std::vector<types::global_dof_index>> indices_at(n_original);
+      for (types::global_dof_index e = 0; e < n; ++e)
+        indices_at[original[e]].push_back(e);
+      const auto index_on_cell = [&](const unsigned int            c,
+                                     const types::global_dof_index i) {
+        for (const auto e : cell_indices[c])
+          if (original[e] == i)
+            return e;
+        AssertThrow(false, ExcInternalError());
+        return numbers::invalid_dof_index;
+      };
       const auto indices_of = [&](const auto &cell) -> const auto & {
         return cell_indices[cell->active_cell_index()];
       };
@@ -418,19 +571,10 @@ BEMProblem<dim>::solve_galerkin_mixed(
       // The part of the coarse cell of every hanging node: 1 Dirichlet,
       // 0 Neumann.
       std::vector<signed char> coarse_part(n_original, -1);
-      {
-        std::vector<types::global_dof_index> face_dofs(fe->dofs_per_face);
-        for (const auto &cell : dh.active_cell_iterators())
-          for (const unsigned int f : cell->face_indices())
-            if (!cell->at_boundary(f) && cell->face(f)->has_children())
-              for (unsigned int c = 0; c < cell->face(f)->n_children(); ++c)
-                {
-                  cell->face(f)->child(c)->get_dof_indices(face_dofs);
-                  for (const auto i : face_dofs)
-                    if (hanging_node_constraints.is_constrained(i))
-                      coarse_part[i] = is_dirichlet_cell(cell) ? 1 : 0;
-                }
-      }
+      for (types::global_dof_index i = 0; i < n_original; ++i)
+        if (coarse_cell_of[i] != numbers::invalid_unsigned_int)
+          coarse_part[i] =
+            on_dirichlet[cell_indices[coarse_cell_of[i]][0]] ? 1 : 0;
       // The degrees of freedom of the Neumann side on the interface: on the
       // edges of Neumann cells to Dirichlet cells, also where the Dirichlet
       // cells are finer and a node of the coarse edge belongs to no
@@ -458,39 +602,46 @@ BEMProblem<dim>::solve_galerkin_mixed(
                   continue;
                 cell->face(f)->get_dof_indices(face_dofs);
                 for (const auto i : face_dofs)
-                  forced_known[neumann_index(i)] = 1;
+                  for (const auto e : indices_at[i])
+                    if (!on_dirichlet[e])
+                      forced_known[e] = 1;
               }
       }
-      for (types::global_dof_index i = 0; i < n_original; ++i)
-        if (hanging_node_constraints.is_constrained(i))
-          for (const bool neumann_side : {false, true})
+      for (types::global_dof_index e = 0; e < n; ++e)
+        {
+          const types::global_dof_index i = original[e];
+          if (!hanging_node_constraints.is_constrained(i))
+            continue;
+          const bool neumann_side = !on_dirichlet[e];
+          const bool crosses =
+            coarse_part[i] >= 0 && coarse_part[i] != (neumann_side ? 0 : 1);
+          // The copies at sharp edges take the values of the copy of the
+          // coarse cell, for which the chains of hanging nodes are resolved
+          // by close() below.
+          std::vector<std::pair<types::global_dof_index, double>> entries =
+            *(break_at_edges ? coarse_cell_constraints :
+                               hanging_node_constraints)
+               .get_constraint_entries(i);
+          for (auto &[m, c] : entries)
+            m = break_at_edges           ? index_on_cell(coarse_cell_of[i], m) :
+                neumann_side && !crosses ? neumann_index(m) :
+                                           m;
+          if (crosses)
             {
-              if (!(neumann_side ? original_on_neumann[i] :
-                                   original_on_dirichlet[i]))
-                continue;
-              const types::global_dof_index e =
-                neumann_side ? neumann_index(i) : i;
-              const bool crosses =
-                coarse_part[i] >= 0 && coarse_part[i] != (neumann_side ? 0 : 1);
-              if (crosses)
+              if (neumann_side)
                 {
-                  if (neumann_side)
-                    {
-                      interface_known.emplace_back(
-                        e, *hanging_node_constraints.get_constraint_entries(i));
-                      forced_known[e] = 1;
-                    }
-                  continue;
+                  interface_known.emplace_back(e, entries);
+                  forced_known[e] = 1;
                 }
-              constraints.add_line(e);
-              for (const auto &[m, c] :
-                   *hanging_node_constraints.get_constraint_entries(i))
-                constraints.add_entry(e,
-                                      neumann_side ? neumann_index(m) : m,
-                                      c);
-              constraints.set_inhomogeneity(
-                e, hanging_node_constraints.get_inhomogeneity(i));
+              continue;
             }
+          if (free_of_coarse_cell[e])
+            continue;
+          constraints.add_line(e);
+          constraints.add_entries(e, entries);
+          constraints.set_inhomogeneity(
+            e, hanging_node_constraints.get_inhomogeneity(i));
+        }
       constraints.close();
 
       // The role of every index: the flux on the Dirichlet part, the
@@ -518,14 +669,11 @@ BEMProblem<dim>::solve_galerkin_mixed(
             {
               bool next_to_dirichlet = false;
               for (const auto o : double_nodes_set[original[e]])
-                for (const auto m : {o, copy_of[o]})
-                  if (m != numbers::invalid_dof_index)
-                    {
-                      if (on_dirichlet[m])
-                        next_to_dirichlet = true;
-                      else
-                        master[e] = std::min(master[e], m);
-                    }
+                for (const auto m : indices_at[o])
+                  if (on_dirichlet[m])
+                    next_to_dirichlet = true;
+                  else
+                    master[e] = std::min(master[e], m);
               role[e] = next_to_dirichlet || forced_known[e] ? known_potential :
                         master[e] == e                       ? free_potential :
                                                                tied_potential;
@@ -547,7 +695,7 @@ BEMProblem<dim>::solve_galerkin_mixed(
             << "part, " << counts[tied_potential] << " tied double nodes, "
             << counts[known_potential]
             << " potential values fixed by the Dirichlet datum, of which "
-            << n - n_original << " on degrees of freedom of both parts, "
+            << n_interface << " on degrees of freedom of both parts, "
             << counts[hanging] << " hanging nodes" << std::endl;
 
       // The nodes of the Robin part, with a/b and g/b there; for a complex
@@ -834,9 +982,9 @@ BEMProblem<dim>::solve_galerkin_mixed(
       // of their copies.
       IndexSet owned(n);
       owned.add_indices(this_cpu_set);
-      for (const auto i : this_cpu_set)
-        if (copy_of[i] != numbers::invalid_dof_index)
-          owned.add_index(copy_of[i]);
+      for (types::global_dof_index e = n_original; e < n; ++e)
+        if (this_cpu_set.is_element(original[e]))
+          owned.add_index(e);
       owned.compress();
       // The dense single layer and its full pattern of the Dirichlet path are
       // not used here: freed before the three dense matrices of this
@@ -1940,13 +2088,23 @@ BEMProblem<dim>::solve_galerkin_mixed(
                 std::move(local);
             }
         }
-      // At degrees of freedom of both parts, the Dirichlet side.
+      // At degrees of freedom of both parts, the Dirichlet side; the mean of
+      // the flux of the copies of a side at sharp edges.
       for (unsigned int p = 0; p < n_parts; ++p)
         {
           for (const auto i : this_cpu_set)
             {
-              (*phi[p])[i]     = u_full[p][i];
-              (*dphi_dn[p])[i] = t_full[p][i];
+              (*phi[p])[i] = u_full[p][i];
+
+              double       sum      = 0;
+              unsigned int n_copies = 0;
+              for (const auto e : indices_at[i])
+                if (on_dirichlet[e] == on_dirichlet[i])
+                  {
+                    sum += t_full[p][e];
+                    ++n_copies;
+                  }
+              (*dphi_dn[p])[i] = sum / n_copies;
             }
           phi[p]->compress(VectorOperation::insert);
           dphi_dn[p]->compress(VectorOperation::insert);
@@ -2249,7 +2407,7 @@ BEMProblem<dim>::solve_galerkin_mixed(
                 bool        at_edge   = false;
                 for (const auto e : cell_dofs)
                   if (double_nodes_set[original[e]].size() > 1 ||
-                      copy_of[original[e]] != numbers::invalid_dof_index)
+                      indices_at[original[e]].size() > 1)
                     at_edge = true;
                 bool hanging_cell = false;
                 for (const auto e : cell_dofs)

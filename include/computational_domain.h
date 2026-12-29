@@ -264,6 +264,12 @@ public:
   make_edges_conformal(const bool with_double_nodes              = true,
                        const bool isotropic_ref_on_opposite_side = false);
 
+  /// The angle, in degrees, beyond which make_edges_conformal() treats an edge
+  /// shared by two cells as one with double nodes, refining the coarse cell of
+  /// its hanging nodes; 180 for none. Set by BEMProblem for Mixed Galerkin flux
+  /// space = edges.
+  double sharp_edge_angle = 180.;
+
   void
   compute_double_vertex_cache();
 

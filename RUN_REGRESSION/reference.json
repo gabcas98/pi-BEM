@@ -56,6 +56,20 @@
   "iterations": "53",
   "rhs_norm": "0.9950078641281711"
  },
+ "cube_edges_adaptive_p1_fmm": {
+  "iterations": "61",
+  "memory_kb": "327864",
+  "mixed_flux": "0.00525178",
+  "mixed_gauss": "6.18893e-07",
+  "mixed_potential": "0.00207949"
+ },
+ "cube_edges_p2_dense": {
+  "iterations": "74",
+  "memory_kb": "339384",
+  "mixed_flux": "0.000397125",
+  "mixed_gauss": "1.29085e-06",
+  "mixed_potential": "0.000173108"
+ },
  "dg_laplace_p1": {
   "V_frobenius": "26.02570230850356",
   "best_ratio": "1.08392",

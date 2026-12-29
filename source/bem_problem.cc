@@ -1561,6 +1561,15 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   prm.declare_entry("Mixed Galerkin Dirichlet datum",
                     "projection",
                     Patterns::Selection("interpolation|projection"));
+  // The flux of the mixed Galerkin problem: continuous on each part, or
+  // discontinuous across the edges where the surface turns by more than the
+  // angle, in degrees, as with double nodes there.
+  prm.declare_entry("Mixed Galerkin flux space",
+                    "continuous",
+                    Patterns::Selection("continuous|edges"));
+  prm.declare_entry("Mixed Galerkin flux edge angle",
+                    "30",
+                    Patterns::Double(0.0, 180.0));
   // Error indicators of the mixed Galerkin problem, which drive the
   // adaptive refinement when Set Global Refinement is false: none (the
   // Kelly estimator of the potential), the jumps of the conormal derivative
@@ -1884,6 +1893,12 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
   exact_geometry_map             = prm.get("Exact geometry map");
   mixed_galerkin_preconditioner  = prm.get("Mixed Galerkin preconditioner");
   mixed_galerkin_dirichlet_datum = prm.get("Mixed Galerkin Dirichlet datum");
+  mixed_galerkin_flux_space      = prm.get("Mixed Galerkin flux space");
+  mixed_galerkin_flux_edge_angle =
+    prm.get_double("Mixed Galerkin flux edge angle");
+  comp_dom.sharp_edge_angle = mixed_galerkin_flux_space == "edges" ?
+                                mixed_galerkin_flux_edge_angle :
+                                180.;
   mixed_galerkin_relaxation =
     prm.get_double("Mixed Galerkin relaxed products below");
   mixed_galerkin_error_indicator = prm.get("Mixed Galerkin error indicator");

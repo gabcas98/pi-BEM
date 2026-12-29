@@ -28,6 +28,42 @@ smooth error that the flux receives one order lower.
 A far-field tolerance of 1e-10 changes no printed digit and halves the far
 field on fine meshes. 1e-8 changes results by about 1e-5, and 1e-6 is wrong.
 
+### Sharp edges without double nodes (`BEMProblem<3>`)
+
+```text
+set Mixed Galerkin flux space = edges
+set Mixed Galerkin flux edge angle = 30
+```
+
+The flux jumps across a sharp edge, as the normal does. A mesh with double
+nodes there has an unknown for each side. On a mesh whose cells share the
+nodes of the edge, the default (`continuous`) gives the flux one value on the
+edge, and its error falls with the square root of the mesh size only. With
+`edges` the cells on the two sides of an edge where the surface turns by more
+than the angle get their own flux: two unknowns on the Dirichlet part, two
+values of the datum on the Neumann part. The potential stays continuous.
+Without hanging nodes the results are those of the same mesh with double
+nodes. Where a mesh has double nodes already, the option changes nothing.
+
+On a cube with Dirichlet conditions on three faces that meet at a corner, an
+exponential potential, the multipole method and the Calderon preconditioner
+(6 processes, 6146 nodes):
+
+| Order | Flux space | Flux L2 error | Potential L2 error | GMRES steps | Solve |
+|---|---|---|---|---|---|
+| 1 | `continuous` | 8.3e-2 | 2.1e-4 | 30 | 33 s |
+| 1 | `edges` | 4.5e-4 | 7.5e-5 | 49 | 63 s |
+| 2 | `continuous` | 7.5e-2 | 1.7e-4 | 31 | 15 s |
+| 2 | `edges` | 2.5e-5 | 3.4e-6 | 52 | 22 s |
+
+- With adaptive refinement, a hanging node on a sharp edge makes the program
+  refine the cell on the other side too, as it does at double nodes.
+- In the output files the flux at a node of such an edge is the mean of its
+  values. The errors in the log use the value of each cell.
+- The option acts on the mixed problem. With Dirichlet conditions everywhere,
+  `FEDGQ` elements have the same effect: on this cube with 98 nodes the flux
+  error is 0.38 with `FEQ` and 0.0044 with `FEDGQ`, both of order 1.
+
 ### Quadrature (`BEMProblem<3>/Quadrature rules`)
 
 ```text
@@ -255,6 +291,9 @@ them changes the solution.
 - `naca_mixed_tips_dirichlet_p1_fmm`: a Dirichlet part in several pieces,
   relaxed products, and a coarse preconditioner with separate relaxed
   expansions.
+- `cube_edges_p2_dense`, `cube_edges_adaptive_p1_fmm`: sharp edges without
+  double nodes (`Mixed Galerkin flux space = edges`), with the matrices, and
+  with the multipole method and three adaptive cycles.
 - `robin_real_fma`, `robin_complex_direct`, `robin_complex_fma`, `robin_2d`:
   the Robin and complex problems of upstream pi-BEM on the sphere of its
   samples (a Robin datum that is not zero with the multipole method) and on
