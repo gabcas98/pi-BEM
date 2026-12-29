@@ -352,10 +352,13 @@ of order 2:
   Galerkin one is that of the best approximation. The errors of the potential
   are the same on the cube; on the wing the Galerkin one is 1.6 times smaller
   in the L2 norm and 1.7 times larger at its maximum.
-- Use the Galerkin formulation where the cells share the nodes of sharp edges,
-  without double nodes: with 1538 nodes the collocation leaves 30% of error on
-  the flux of the cube, and `Mixed Galerkin flux space = edges` 0.012%. Use it
-  also where the mesh is given and the flux must be as accurate as it allows.
+- Where the cells share the nodes of sharp edges, without double nodes, the
+  collocation needs `FEDGQGauss` elements. On such a mesh of the cube with 384
+  cells the flux error is 30% with `FEQ` (1538 unknowns, 0.6 s) and at most
+  4.2e-5 with `FEDGQGauss` (3456 unknowns, 1.4 s). The Galerkin formulation
+  with `Mixed Galerkin flux space = edges` gives 1.2e-4 (1538 unknowns, 1.7 s).
+- Use the Galerkin formulation where the mesh is given and the flux must be as
+  accurate as it allows.
 - Elements of order 1 are slower for the same error with both.
 
 - **Multipole method.** `Solution method = FMA` turns it on, in 3D. Its
@@ -379,10 +382,11 @@ of order 2:
   (now refused). In the same period the mixed Galerkin problem with `FMA` and
   adaptive refinement could be wrong on flat faces, from the second or third
   refinement on: check such results against `Direct`, or run them again.
-- **Sharp edges.** The flux is discontinuous there. The mesh needs double
-  nodes on them, or the mixed Galerkin problem
-  `Mixed Galerkin flux space = edges`; with Dirichlet conditions everywhere,
-  `FEDGQ` elements do as well.
+- **Sharp edges.** The flux is discontinuous there. `FEQ` elements need a mesh
+  with double nodes on them. Without double nodes, take `FEDGQGauss` elements
+  in collocation, `Mixed Galerkin flux space = edges` in the mixed Galerkin
+  problem, and `FEDGQ` elements in the Galerkin problem with Dirichlet
+  conditions everywhere.
 - **Further reading.**
   [docs/complex-robin.md](docs/complex-robin.md) describes components,
   slots and Robin conditions. [docs/settings.md](docs/settings.md) gives
