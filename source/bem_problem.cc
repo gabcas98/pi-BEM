@@ -314,6 +314,25 @@ namespace
     std::vector<FullMatrix<double>>                         inverses;
   };
 
+  // The largest distance between two vertices of the surface.
+  // GridTools::diameter() looks at the vertices on the boundary of the mesh
+  // only, and a closed surface has none: it returns zero.
+  template <int dim, int spacedim>
+  double
+  surface_diameter(const Triangulation<dim, spacedim> &tria)
+  {
+    std::vector<Point<spacedim>> vertices;
+    for (unsigned int i = 0; i < tria.n_vertices(); ++i)
+      if (tria.vertex_used(i))
+        vertices.push_back(tria.get_vertices()[i]);
+    double diameter_square = 0.0;
+    for (std::size_t i = 0; i < vertices.size(); ++i)
+      for (std::size_t j = i + 1; j < vertices.size(); ++j)
+        diameter_square =
+          std::max(diameter_square, vertices[i].distance_square(vertices[j]));
+    return std::sqrt(diameter_square);
+  }
+
 #ifdef DEAL_II_WITH_MUMPS
   class CalderonOperatorPreconditioner
   {
@@ -5103,10 +5122,8 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
       if (preconditioner_type == "Calderon")
         {
 #ifdef DEAL_II_WITH_MUMPS
-          const double boundary_diameter = GridTools::diameter(comp_dom.tria);
           const double stabilization =
-            calderon_stabilization /
-            std::max(boundary_diameter, std::numeric_limits<double>::min());
+            calderon_stabilization / surface_diameter(comp_dom.tria);
           pcout << "Calderon preconditioner: M^-1 (W + beta M) M^-1, beta = "
                 << stabilization << std::endl;
           CalderonOperatorPreconditioner calderon_preconditioner(
@@ -5124,10 +5141,8 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
         }
       else if (preconditioner_type == "CalderonDual")
         {
-          const double boundary_diameter = GridTools::diameter(comp_dom.tria);
           const double stabilization =
-            calderon_stabilization /
-            std::max(boundary_diameter, std::numeric_limits<double>::min());
+            calderon_stabilization / surface_diameter(comp_dom.tria);
           pcout << "CalderonDual preconditioner: D^-1 [P^T (W + gamma M) P "
                    "+ Q^T B_b Q] D^-1, gamma = "
                 << stabilization

@@ -53,6 +53,7 @@ namespace solver_tests
     {"few_steps", R"(Solve terminated at step (\d+))"},
     {"thirty_steps", R"(Solve terminated at step (\d+))"},
     {"few_iterations", R"(GMRES iterations: (\d+))"},
+    {"twenty_iterations", R"(GMRES iterations: (\d+))"},
     {"few_block_steps", R"(Block GCR: \d+ systems in (\d+) steps)"}};
 
   // Set every occurrence of a parameter; add it to BEMProblem<3>, or to
@@ -94,9 +95,10 @@ namespace solver_tests
   // whether GMRES took at most three steps: with a dense factorization the
   // number itself changes with the rounding of the BLAS; thirty_steps the
   // same, at most thirty; few_iterations the same, at most five, for the
-  // mixed Galerkin problem, solved to 1e-12; few_block_steps the same, at most
-  // six, for the block GCR with the block low-rank factorization. `after` acts
-  // on the driver once it has run; it must not write to deallog.
+  // mixed Galerkin problem, solved to 1e-12; twenty_iterations the same, at
+  // most twenty; few_block_steps the same, at most six, for the block GCR with
+  // the block low-rank factorization. `after` acts on the driver once it has
+  // run; it must not write to deallog.
   inline void
   run(const std::string                      &base,
       const Settings                         &settings,
@@ -170,6 +172,8 @@ namespace solver_tests
           value = std::stoi(value) <= 30 ? "yes" : "no, " + value;
         if (name == "few_iterations" && value != "missing")
           value = std::stoi(value) <= 5 ? "yes" : "no, " + value;
+        if (name == "twenty_iterations" && value != "missing")
+          value = std::stoi(value) <= 20 ? "yes" : "no, " + value;
         if (name == "few_block_steps" && value != "missing")
           value = std::stoi(value) <= 6 ? "yes" : "no, " + value;
         deallog << name << ": " << value << std::endl;
