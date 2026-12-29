@@ -189,6 +189,48 @@ products (`Mixed Galerkin relaxed products below = 0`), or the diagonal
 preconditioner, converge to 1e-11, in about twice the time. With the tips
 in the Neumann part the residual reaches 5.6e-8 and nothing changes.
 
+### The same error in less time
+
+The defaults solve and integrate more accurately than most meshes need. On
+the cube of
+[sharp edges without double nodes](#sharp-edges-without-double-nodes-bemproblem3),
+with `edges` and 6146 nodes, these settings take a third to a quarter of the
+time with the same error:
+
+```text
+# BEMProblem<3>
+set Mixed Galerkin preconditioner = calderon
+set Mixed Galerkin solver reduction = 1e-7
+
+# BEMProblem<3>/Quadrature rules
+set Galerkin quadrature order = 5                          # 4 for order 1
+
+# BEMFMA<3>/FMA Params
+set Galerkin preconditioner truncation order = 2
+set Galerkin preconditioner opening criterion = 0.95
+set Galerkin preconditioner maximum points per leaf = 32
+```
+
+Solution times on 8 processes, with the Calderon preconditioner throughout:
+
+| Settings | Order 1 | Flux L2 error | Order 2 | Flux L2 error |
+|---|---|---|---|---|
+| defaults | 36 s | 4.5e-4 | 13.4 s | 2.5e-5 |
+| reduction 1e-7, coarse preconditioner | 18.6 s | 4.5e-4 | 6.6 s | 2.5e-5 |
+| the quadrature order as well | 9.2 s | 4.5e-4 | 4.7 s | 2.4e-5 |
+
+- Quadratic elements gain more than any setting: with 1538 nodes the flux
+  error is 1.2e-4 in 1.7 s (first two groups of settings, quadrature order 6).
+- *Reduction*: the default is 1e-12. With 1e-6 the flux error of order 2 is
+  3.9e-5. Keep 1e-12 for a thin part with Dirichlet data on both sides, as
+  explained above.
+- *Quadrature order*: measured on flat faces only. Compare one case with the
+  default, 6, on a curved or CAD surface. For order 2, 4 points per direction
+  are too few: the flux error is 1.7e-4.
+- Here the relaxed products (below 1e-3, order 4, opening 0.6) raise the flux
+  error of order 2 to 5.7e-5, and `Galerkin opening criterion = 0.65` to
+  8.9e-5.
+
 ### Elements of the collocation (`BEMProblem<3>`)
 
 `Finite Element type` is that of `Scalar Finite Element` and of `Vector Finite
