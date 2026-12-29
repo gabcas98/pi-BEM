@@ -481,8 +481,8 @@ product. The M2L translations, half of a product, are the same five sets
 either way. Order 7 instead of 8 costs 0.6% in the flux at level 3 (order 6:
 11%) and saves 20% of a product.
 
-`Mixed Galerkin solver reduction` (default 1e-12): 1e-9 takes 43 GMRES steps
-instead of 54 at level 3 and changes the flux error in the sixth digit.
+`Mixed Galerkin solver reduction` (then 1e-12 by default): 1e-9 takes 43 GMRES
+steps instead of 54 at level 3 and changes the flux error in the sixth digit.
 
 Adaptive refinement: the exact near-field blocks of pairs of cells that are
 not refined are kept from one solve to the next (`NearFieldCache`, pairs

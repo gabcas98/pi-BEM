@@ -1,4 +1,4 @@
 
-DEAL::mixed_flux: 0.0141683
-DEAL::mixed_potential: 0.00738724
-DEAL::iterations: 33
+DEAL::mixed_flux: 0.014175
+DEAL::mixed_potential: 0.00738728
+DEAL::iterations: 23

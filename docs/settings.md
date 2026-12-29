@@ -1,14 +1,13 @@
 # Settings of the mixed Galerkin solver
 
-The defaults of the code are conservative. Every option that depends on the
-geometry (raised rules at sharp edges, refinement by curvature) or trades
-accuracy for time (relaxed products, a coarser preconditioner) is off unless
-set, so an existing parameter file keeps its results. A CAD geometry with
-sharp edges needs the settings below. They are those of the level 3 run of
-the NACA wing with the plane wave u = x + y + z (p = 2, exact parametric
-geometry, FMM, 8 processes): 90 s, flux L2 error 6.6e-5 against 3.7e-5 for
-the best approximation. The measurements behind each value are in
-`docs/naca_accuracy.md`.
+The defaults suit a smooth surface, or a mesh of flat faces. Every option that
+depends on the geometry (raised rules at sharp edges, refinement by curvature)
+or trades accuracy for time (relaxed products, a coarser preconditioner) is
+off unless set. A CAD geometry with sharp edges needs the settings below. They
+are those of the level 3 run of the NACA wing with the plane wave
+u = x + y + z (p = 2, exact parametric geometry, FMM, 8 processes): 90 s, flux
+L2 error 6.6e-5 against 3.7e-5 for the best approximation. The measurements
+behind each value are in `docs/naca_accuracy.md`.
 
 ## Recommended settings for a CAD geometry with sharp edges
 
@@ -18,14 +17,14 @@ the best approximation. The measurements behind each value are in
 set Exact geometry = true
 set Exact geometry source = cad
 set Exact geometry map = parametric
-set Galerkin far field tolerance = 1e-10
 ```
 
 The Dirichlet datum is projected in L2, which keeps the flux error within
 about the local best approximation. Its nodal interpolant leaves a smooth
 error that the flux receives one order lower.
-A far-field tolerance of 1e-10 changes no printed digit and halves the far
-field on fine meshes. 1e-8 changes results by about 1e-5, and 1e-6 is wrong.
+`Galerkin far field tolerance`, 1e-10 by default, changes no printed digit and
+halves the far field on fine meshes. 1e-8 changes results by about 1e-5, and
+1e-6 is wrong.
 
 ### Sharp edges without double nodes (`BEMProblem<3>`)
 
@@ -50,10 +49,10 @@ exponential potential, the multipole method and the Calderon preconditioner
 
 | Order | Flux space | Flux L2 error | Potential L2 error | GMRES steps | Solve |
 |---|---|---|---|---|---|
-| 1 | `continuous` | 8.3e-2 | 2.1e-4 | 30 | 33 s |
-| 1 | `edges` | 4.5e-4 | 7.5e-5 | 49 | 63 s |
-| 2 | `continuous` | 7.5e-2 | 1.7e-4 | 31 | 15 s |
-| 2 | `edges` | 2.5e-5 | 3.4e-6 | 52 | 22 s |
+| 1 | `continuous` | 8.3e-2 | 2.1e-4 | 24 | 21 s |
+| 1 | `edges` | 4.5e-4 | 7.5e-5 | 39 | 34 s |
+| 2 | `continuous` | 7.5e-2 | 1.7e-4 | 25 | 8 s |
+| 2 | `edges` | 2.4e-5 | 3.4e-6 | 41 | 12 s |
 
 - With adaptive refinement, a hanging node on a sharp edge makes the program
   refine the cell on the other side too, as it does at double nodes.
@@ -66,7 +65,6 @@ exponential potential, the multipole method and the Calderon preconditioner
 ### Quadrature (`BEMProblem<3>/Quadrature rules`)
 
 ```text
-set Galerkin singular quadrature order = 7
 set Galerkin singular quadrature order for kinked pairs = 14
 set Galerkin kinked pair angle = 60
 set Galerkin singular quadrature order for folded pairs = 14
@@ -75,7 +73,7 @@ set Galerkin near singular distance ratio for kinked pairs = 1.0
 set Galerkin singular quadrature adaptation = true
 ```
 
-- The base singular order stays 7. On the finest quadratic mesh, order 6
+- The base singular order stays at the default, 7. On the finest quadratic mesh, order 6
   costs 0.9% of the flux and order 5 costs 8%, although coarse meshes show
   no difference.
 - *Kinked pairs*: these are touching pairs whose vertex normals make more
@@ -167,10 +165,12 @@ chord, so the new lines run along the span. Flux at level 3: 2.41e-4 ->
 ### Solver (`BEMProblem<3>`)
 
 ```text
-set Mixed Galerkin preconditioner = calderon
-set Mixed Galerkin solver reduction = 1e-9
 set Mixed Galerkin relaxed products below = 1e-5
 ```
+
+The preconditioner (`Mixed Galerkin preconditioner = calderon`) and the
+reduction of the residual (`Mixed Galerkin solver reduction = 1e-9`) are the
+defaults.
 
 `Mixed Galerkin relaxed products below` is inexact GMRES. Once the
 preconditioned residual falls below this fraction of the preconditioned
@@ -180,25 +180,33 @@ about the reduction divided by the relative error of the relaxed products.
 opening 0.6. The flux then changes in the fourth digit.
 
 With Dirichlet data on both sides of a thin part, as the lower surface and
-the tips of the wing near the trailing edge, the Calderon preconditioner
-stops GMRES at a true relative residual of 2–3e-6 (the log prints it after
-the solve): the flux on the tips then errs by 2.5e-3 at level 2 where the
-converged solution errs by 1.4e-4. The reduction 1e-12 without relaxed
-products (`Mixed Galerkin relaxed products below = 0`), or the diagonal
-preconditioner, converge to 1e-11, in about twice the time. With the tips
-in the Neumann part the residual reaches 5.6e-8 and nothing changes.
+the tips of the wing near the trailing edge, set
+
+```text
+set Mixed Galerkin solver reduction = 1e-12
+set Mixed Galerkin relaxed products below = 0
+```
+
+or the diagonal preconditioner with the same reduction. With the relaxed
+products the Calderon preconditioner stops GMRES at a true relative residual
+of 2–3e-6 (the log prints it after the solve), and the flux on the tips errs
+by 2.5e-3 at level 2 where the converged solution errs by 1.4e-4. With the
+defaults, 1e-9 and no relaxed products, the residual is 1e-8 and the flux
+error of the whole Dirichlet part that of 1e-12 (2.05e-4), but within 0.1 of
+the corners of the trailing edge and the tips the largest error is 3.9e-4 of
+the largest flux instead of 3.4e-5 (119 s against 144 s). With the tips in the
+Neumann part nothing changes.
 
 ### The same error in less time
 
 The defaults solve and integrate more accurately than most meshes need. On
 the cube of
 [sharp edges without double nodes](#sharp-edges-without-double-nodes-bemproblem3),
-with `edges` and 6146 nodes, these settings take a third to a quarter of the
-time with the same error:
+with `edges` and 6146 nodes, these settings take less than half the time with
+the same error:
 
 ```text
 # BEMProblem<3>
-set Mixed Galerkin preconditioner = calderon
 set Mixed Galerkin solver reduction = 1e-7
 
 # BEMProblem<3>/Quadrature rules
@@ -210,18 +218,18 @@ set Galerkin preconditioner opening criterion = 0.95
 set Galerkin preconditioner maximum points per leaf = 32
 ```
 
-Solution times on 8 processes, with the Calderon preconditioner throughout:
+Solution times on 8 processes:
 
 | Settings | Order 1 | Flux L2 error | Order 2 | Flux L2 error |
 |---|---|---|---|---|
-| defaults | 36 s | 4.5e-4 | 13.4 s | 2.5e-5 |
-| reduction 1e-7, coarse preconditioner | 18.6 s | 4.5e-4 | 6.6 s | 2.5e-5 |
-| the quadrature order as well | 9.2 s | 4.5e-4 | 4.7 s | 2.4e-5 |
+| defaults | 26 s | 4.5e-4 | 11.8 s | 2.4e-5 |
+| reduction 1e-7, coarse preconditioner | 19.5 s | 4.5e-4 | 7.2 s | 2.4e-5 |
+| the quadrature order as well | 9.8 s | 4.5e-4 | 5.4 s | 2.3e-5 |
 
 - Quadratic elements gain more than any setting: with 1538 nodes the flux
   error is 1.2e-4 in 1.7 s (first two groups of settings, quadrature order 6).
-- *Reduction*: the default is 1e-12. With 1e-6 the flux error of order 2 is
-  3.9e-5. Keep 1e-12 for a thin part with Dirichlet data on both sides, as
+- *Reduction*: the default is 1e-9. With 1e-6 the flux error of order 2 is
+  3.9e-5. A thin part with Dirichlet data on both sides needs 1e-12, as
   explained above.
 - *Quadrature order*: measured on flat faces only. Compare one case with the
   default, 6, on a curved or CAD surface. For order 2, 4 points per direction
@@ -418,6 +426,22 @@ The older diagnostic switches (`PIBEM_COMPARE_RHS`, `PIBEM_ENERGY_SELFTEST`,
 `PIBEM_WEAK_GRADIENT_CHECK`, `PIBEM_HYPERSINGULAR_WEAK_CHECK`,
 `PIBEM_HW_DEBUG`, `PIBEM_HYP_GRADIENT_CHECK`) were removed in the cleanup of
 2026-10-27.
+
+## Defaults changed on 2026-12-29
+
+| Parameter | Before | Now |
+|---|---|---|
+| `Galerkin near singular distance ratio` | 0 (off) | 0.5 |
+| `Galerkin near singular maximum depth` | 0 (off) | 6 |
+| `Galerkin singular quadrature order` | 6 | 7 |
+| `Galerkin far field tolerance` | 0 (off) | 1e-10 |
+| `Mixed Galerkin preconditioner` | `diagonal` | `calderon` |
+| `Mixed Galerkin solver reduction` | 1e-12 | 1e-9 |
+
+They are the values that the study files set. A file that sets them itself
+gives the same results as before. In the regression suite the mixed cases
+without them take 15 to 77% fewer steps, and their errors change by less than
+1%. The old values, written in the file, give the old results.
 
 ## Parameter files of older versions
 

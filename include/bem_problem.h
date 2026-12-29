@@ -989,7 +989,7 @@ public:
   bool        exact_geometry = false;
   std::string exact_geometry_source;
   std::string exact_geometry_map            = "projection";
-  std::string mixed_galerkin_preconditioner = "diagonal";
+  std::string mixed_galerkin_preconditioner = "calderon";
   /// The space of the flux (continuous on each part, or edges: broken at the
   /// sharp edges), and the angle, in degrees, beyond which an edge is sharp.
   std::string mixed_galerkin_flux_space      = "continuous";
@@ -1001,7 +1001,7 @@ public:
   std::string    mixed_galerkin_error_indicator     = "none";
   double         mixed_galerkin_refinement_fraction = 0.5;
   std::string    mixed_galerkin_indicator_norm      = "energy";
-  double         mixed_galerkin_solver_reduction    = 1e-12;
+  double         mixed_galerkin_solver_reduction    = 1e-9;
   Vector<double> mixed_indicators;
 
   /// Keep the exact near-field blocks of the multipole method of the mixed

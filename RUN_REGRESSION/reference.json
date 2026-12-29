@@ -11,19 +11,19 @@
   "steps": "32"
  },
  "complex_galerkin_dense": {
-  "iterations": "76",
+  "iterations": "58",
   "mixed_flux": "0.0678791",
   "mixed_flux_real": "0.0747613",
   "mixed_potential": "0.0104098",
-  "mixed_potential_real": "0.000592501",
+  "mixed_potential_real": "0.0005925",
   "mixed_robin_flux": "0.068535"
  },
  "complex_galerkin_dirichlet": {
   "iterations": "20",
-  "rhs_norm": "0.1326830116392819"
+  "rhs_norm": "0.13268301138403"
  },
  "complex_galerkin_fma": {
-  "iterations": "29",
+  "iterations": "23",
   "mixed_flux": "0.0678796",
   "mixed_flux_real": "0.0747627",
   "mixed_potential": "0.0104093",
@@ -31,12 +31,12 @@
   "mixed_robin_flux": "0.068535"
  },
  "components_dirichlet_dg": {
-  "flux": "0.000114057",
+  "flux": "0.000114058",
   "iterations": "28",
-  "rhs_norm": "0.06720018000309132"
+  "rhs_norm": "0.06720017987034878"
  },
  "components_mixed_dense": {
-  "iterations": "63",
+  "iterations": "18",
   "mixed_flux": "0.0655028",
   "mixed_potential": "0.00483511"
  },
@@ -57,18 +57,18 @@
   "rhs_norm": "0.9950078641281711"
  },
  "cube_edges_adaptive_p1_fmm": {
-  "iterations": "61",
-  "memory_kb": "327864",
-  "mixed_flux": "0.00525178",
-  "mixed_gauss": "6.18893e-07",
-  "mixed_potential": "0.00207949"
+  "iterations": "26",
+  "memory_kb": "358000",
+  "mixed_flux": "0.00525017",
+  "mixed_gauss": "5.74482e-07",
+  "mixed_potential": "0.0020795"
  },
  "cube_edges_p2_dense": {
-  "iterations": "74",
-  "memory_kb": "339384",
-  "mixed_flux": "0.000397125",
-  "mixed_gauss": "1.29085e-06",
-  "mixed_potential": "0.000173108"
+  "iterations": "36",
+  "memory_kb": "399480",
+  "mixed_flux": "0.000394723",
+  "mixed_gauss": "2.16022e-07",
+  "mixed_potential": "0.000173118"
  },
  "dg_laplace_p1": {
   "V_frobenius": "26.02570230850356",
@@ -134,69 +134,69 @@
   "steps": "34"
  },
  "helmholtz_galerkin_robin": {
-  "iterations": "41",
+  "iterations": "33",
   "mixed_flux": "0.155709",
   "mixed_flux_real": "0.0541354",
-  "mixed_potential": "0.00575687",
-  "mixed_potential_real": "0.00813869",
+  "mixed_potential": "0.00575688",
+  "mixed_potential_real": "0.0081387",
   "mixed_robin_flux": "0.154855"
  },
  "helmholtz_galerkin_robin_fma": {
-  "iterations": "41",
+  "iterations": "35",
   "mixed_flux": "0.155709",
   "mixed_flux_real": "0.0541353",
   "mixed_potential": "0.00575689",
-  "mixed_potential_real": "0.00813872",
+  "mixed_potential_real": "0.00813873",
   "mixed_robin_flux": "0.154855"
  },
  "naca_mixed_adaptive_p1_fmm": {
-  "iterations": "36",
-  "memory_kb": "561676",
+  "iterations": "27",
+  "memory_kb": "598304",
   "mixed_flux": "0.0413621",
-  "mixed_gauss": "2.79151e-06",
+  "mixed_gauss": "2.7915e-06",
   "mixed_potential": "0.00982656"
  },
  "naca_mixed_curvature_p2_fmm": {
-  "iterations": "49",
-  "memory_kb": "713488",
+  "iterations": "39",
+  "memory_kb": "727540",
   "mixed_flux": "0.0146279",
-  "mixed_gauss": "6.33687e-07",
+  "mixed_gauss": "6.33622e-07",
   "mixed_potential": "0.00548058"
  },
  "naca_mixed_exact_p2_fmm": {
-  "iterations": "49",
-  "memory_kb": "669128",
+  "iterations": "39",
+  "memory_kb": "670732",
   "mixed_flux": "0.0152186",
-  "mixed_gauss": "7.76333e-07",
+  "mixed_gauss": "7.76345e-07",
   "mixed_potential": "0.00548079"
  },
  "naca_mixed_exact_p2_fmm_adapted": {
-  "iterations": "49",
-  "memory_kb": "626612",
+  "iterations": "39",
+  "memory_kb": "621924",
   "mixed_flux": "0.0152187",
   "mixed_gauss": "1.72234e-06",
   "mixed_potential": "0.00548079"
  },
  "naca_mixed_exact_p2_fmm_order_from_mesh": {
   "fmm_order": "8",
-  "iterations": "49",
-  "memory_kb": "673984",
+  "iterations": "39",
+  "memory_kb": "658576",
   "mixed_flux": "0.0152186",
-  "mixed_gauss": "7.76343e-07",
+  "mixed_gauss": "7.76345e-07",
   "mixed_potential": "0.00548079"
  },
  "naca_mixed_graded_p1_dense": {
-  "iterations": "44",
-  "memory_kb": "631668",
+  "iterations": "36",
+  "memory_kb": "616972",
   "mixed_flux": "0.0169983",
   "mixed_gauss": "3.03939e-06",
   "mixed_potential": "0.00618302"
  },
  "naca_mixed_tips_dirichlet_p1_fmm": {
-  "iterations": "94",
-  "memory_kb": "537520",
+  "iterations": "75",
+  "memory_kb": "546408",
   "mixed_flux": "0.043829",
-  "mixed_gauss": "3.10594e-05",
+  "mixed_gauss": "3.10593e-05",
   "mixed_potential": "0.0157188"
  },
  "representation_p2": {
@@ -219,7 +219,7 @@
   "steps": "28"
  },
  "robin_galerkin_fma": {
-  "iterations": "60",
+  "iterations": "16",
   "mixed_flux": "0.074793",
   "mixed_potential": "0.00180881",
   "mixed_robin_flux": "0.0754911"
@@ -245,13 +245,13 @@
   "robin_residual": "0.160859"
  },
  "screened_mixed_robin": {
-  "iterations": "19",
+  "iterations": "14",
   "mixed_flux": "0.173821",
   "mixed_potential": "0.00635622",
   "mixed_robin_flux": "0.0405729"
  },
  "screened_mixed_robin_fma": {
-  "iterations": "19",
+  "iterations": "14",
   "mixed_flux": "0.173811",
   "mixed_potential": "0.00635646",
   "mixed_robin_flux": "0.0405729"
@@ -263,15 +263,15 @@
  },
  "slots_dirichlet_dg": {
   "iterations": "28",
-  "rhs_norm": "0.1058830260899982"
+  "rhs_norm": "0.1058830258700233"
  },
  "slots_dirichlet_fma": {
   "iterations": "30",
-  "rhs_norm": "0.1058830270672579"
+  "rhs_norm": "0.1058830268472829"
  },
  "slots_mixed_fma": {
-  "iterations": "64",
+  "iterations": "48",
   "mixed_flux": "0.0728705",
-  "mixed_potential": "0.000199358"
+  "mixed_potential": "0.00019936"
  }
 }

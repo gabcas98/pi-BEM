@@ -388,8 +388,10 @@ CASES = {
     # Galerkin data of every cell from the slot of its manifold, in the mixed
     # problem with the multipole method, and with Dirichlet conditions on
     # both manifolds, dense and multipole, where the load vector is that of
-    # the single function x+y+z.
-    'slots_mixed_fma': ('sphere_slots_mixed.prm', {},
+    # the single function x+y+z. The mixed problem with the diagonal
+    # preconditioner.
+    'slots_mixed_fma': ('sphere_slots_mixed.prm',
+                        {'Mixed Galerkin preconditioner': 'diagonal'},
                         ['mixed_flux', 'mixed_potential', 'iterations']),
     'slots_dirichlet_dg': ('sphere_slots_dirichlet.prm', {},
                            ['rhs_norm', 'iterations']),
@@ -412,7 +414,9 @@ CASES = {
     # conditions on the whole surface, two real problems with one single
     # layer.
     'complex_galerkin_dense': ('sphere_complex_galerkin.prm',
-                               GALERKIN_COMPLEX,
+                               dict(GALERKIN_COMPLEX,
+                                    **{'Mixed Galerkin preconditioner':
+                                         'diagonal'}),
                                ['mixed_flux_real', 'mixed_potential_real',
                                 'mixed_flux', 'mixed_potential',
                                 'mixed_robin_flux', 'iterations']),

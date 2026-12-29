@@ -321,7 +321,7 @@ solved:
 | Galerkin, mixed, complex potentials | `galerkin`, `Solution method = Direct`, `Linear solver = LU` | dense LU, refined by GMRES |
 | Galerkin, Dirichlet everywhere | `galerkin`, `Linear solver = CG`, `Preconditioner = BlockJacobi`, `PatchSchwarz` (FMA only) | CG on `V` |
 | Galerkin, Dirichlet everywhere, Calderón preconditioner | `galerkin`, `Solution method = Direct`, `Linear solver = GMRES`, `Preconditioner = Calderon` (`FEQ` elements) or `CalderonDual` (`FEDGQ` of order 0, `Mapping Type = Q`), Laplace kernel only | GMRES on `V` |
-| Galerkin, Neumann or Robin parts | `galerkin`, `Linear solver = CG`; the mixed system takes `Mixed Galerkin preconditioner = diagonal` or `calderon` | GMRES on the mixed system |
+| Galerkin, Neumann or Robin parts | `galerkin`, `Linear solver = CG`; the mixed system takes `Mixed Galerkin preconditioner = calderon` (the default) or `diagonal` | GMRES on the mixed system |
 | Screened kernel | `Kernel type = screened`, `Screened Kappa = κ` | as with the Laplace kernel |
 | Helmholtz kernel | `Kernel type = helmholtz`, `Helmholtz wavenumber = k`, a complex potential (`Complex components`), `Solution method = Direct` | GMRES on the complex collocation system, or on the mixed Galerkin system |
 
@@ -490,7 +490,12 @@ The Doxygen documentation is generated from `docs/Doxyfile`.
   part alone and leaves out the Robin coupling between the real and the
   imaginary part. That costs three to four GMRES steps, whatever the mesh.
 - **Pure Dirichlet problems on thin closed bodies.** The Calderón
-  preconditioner can stall on these. Use the diagonal one there.
+  preconditioner, the default, can stall on these. Use the diagonal one
+  there.
+- **Dirichlet data on both sides of a thin part.** The default
+  `Mixed Galerkin solver reduction`, 1e-9, leaves a larger error of the flux
+  near its sharp corners. Set 1e-12
+  ([docs/settings.md](docs/settings.md#solver-bemproblem3)).
 - **NACA wing tips.** Near the corner of the trailing edge with the tips,
   the error grows with refinement. Higher quadrature orders lower it, but
   do not stop the growth.

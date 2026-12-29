@@ -649,9 +649,9 @@ formulation = galerkin`): the complex matrix of the unknowns, the flux on the
 Dirichlet part and the potential elsewhere, with the flux of the Robin part
 eliminated, comes from the rows of `V`, `K`, `W` and of the transpose of `K`
 (`BEMProblem::factorize_mixed_system()`). Flexible GMRES reduces the residual
-scaled by the diagonal to `Mixed Galerkin solver reduction`, 1e-12 by default,
+scaled by the diagonal to `Mixed Galerkin solver reduction`, 1e-9 by default,
 or to the level where rounding stops it, which the solver prints, mostly in
-three or four steps. It needs no Calderon preconditioner. A floating
+three or four steps to 1e-12. It needs no Calderon preconditioner. A floating
 hemisphere with Ka = 1 in a cylindrical domain, seven complex components,
 quadratic elements, 2598 unknowns, 10 processes: 800 to 1450 steps and 120 s
 with the diagonal preconditioner, 3 or 4 steps and less than 1 s with `LU`,

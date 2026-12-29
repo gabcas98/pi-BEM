@@ -95,7 +95,7 @@ namespace solver_tests
   // whether GMRES took at most three steps: with a dense factorization the
   // number itself changes with the rounding of the BLAS; thirty_steps the
   // same, at most thirty; few_iterations the same, at most five, for the
-  // mixed Galerkin problem, solved to 1e-12; twenty_iterations the same, at
+  // mixed Galerkin problem with a dense LU; twenty_iterations the same, at
   // most twenty; few_block_steps the same, at most six, for the block GCR with
   // the block low-rank factorization. `after` acts on the driver once it has
   // run; it must not write to deallog.

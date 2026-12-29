@@ -1173,10 +1173,10 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
 
   // Accuracy asked of the far-field quadrature. The cost of a regular panel
   // pair grows as the fourth power of the order, and well-separated panels do
-  // not need the order the close ones do. Zero keeps the full order
-  // everywhere, which is the safe default; 1e-10 is a reasonable setting.
+  // not need the order the close ones do. The default changes no printed
+  // digit; zero keeps the full order everywhere.
   prm.declare_entry("Galerkin far field tolerance",
-                    "0.0",
+                    "1e-10",
                     Patterns::Double(0.0));
 
   prm.declare_entry("Solution method",
@@ -1231,7 +1231,7 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
     prm.declare_entry("Singular quadrature order", "5", Patterns::Integer());
     prm.declare_entry("Galerkin quadrature order", "6", Patterns::Integer(2));
     prm.declare_entry("Galerkin singular quadrature order",
-                      "6",
+                      "7",
                       Patterns::Integer(2));
     // The singular rule for pairs of cells that meet with nearly opposite
     // normals (cosine below -0.5), as at a thin trailing edge; zero uses the
@@ -1280,8 +1280,11 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
     prm.declare_entry("Galerkin kinked pair angle",
                       "60",
                       Patterns::Double(0., 180.));
+    // Pairs that do not touch, at a distance below this times the larger
+    // diameter, are subdivided, at most to the depth below; zero for either
+    // integrates them as the others.
     prm.declare_entry("Galerkin near singular distance ratio",
-                      "0.0",
+                      "0.5",
                       Patterns::Double(0.0));
     // The near-singular distance ratio of kinked pairs that do not touch
     // (normals at more than the kinked pair angle), such as the two
@@ -1293,7 +1296,7 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
                       "0",
                       Patterns::Double(0.));
     prm.declare_entry("Galerkin near singular maximum depth",
-                      "0",
+                      "6",
                       Patterns::Integer(0));
     prm.declare_entry("Galerkin near singular quadrature order",
                       "4",
@@ -1345,7 +1348,7 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   // costs a product with V and one with W per step and keeps the number of
   // steps nearly independent of the mesh.
   prm.declare_entry("Mixed Galerkin preconditioner",
-                    "diagonal",
+                    "calderon",
                     Patterns::Selection("diagonal|calderon"));
   // Inexact GMRES for the mixed problem through the FMM: once the
   // preconditioned residual is below this fraction of the preconditioned
@@ -1386,7 +1389,7 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   // the mixed Galerkin problem; far below the error of the discretisation
   // by default.
   prm.declare_entry("Mixed Galerkin solver reduction",
-                    "1e-12",
+                    "1e-9",
                     Patterns::Double(0., 1.));
   prm.declare_entry("Mixed Galerkin indicator norm",
                     "energy",
