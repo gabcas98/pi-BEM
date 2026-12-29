@@ -147,6 +147,7 @@ namespace solver_tests
       }
     catch (...)
       {
+        deallog.depth_file(depth);
         std::cout.rdbuf(console);
         std::cerr << log.str() << std::endl;
         throw;

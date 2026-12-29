@@ -153,6 +153,30 @@ products (`Mixed Galerkin relaxed products below = 0`), or the diagonal
 preconditioner, converge to 1e-11, in about twice the time. With the tips
 in the Neumann part the residual reaches 5.6e-8 and nothing changes.
 
+### Elements of the collocation (`BEMProblem<3>`)
+
+`Finite Element type` is that of `Scalar Finite Element` and of `Vector Finite
+Element`:
+
+- `FEQ`, continuous.
+- `FEDGQGauss`, discontinuous with the nodes at the Gauss points of the cells.
+- `FEDGQ`, discontinuous with nodes on the edges as well. Neighbouring cells
+  have then nodes at the same points: where the flux is unknown their rows are
+  the same and the matrix is singular. The program stops with a message if
+  there are Dirichlet nodes and the order is not zero. Up to December 2026 it
+  returned a flux with large errors: on a sphere with 96 cells at order 1,
+  0.18 with the dense matrices and 0.31 with the FMM, against 0.0011 of
+  `FEDGQGauss`. The Galerkin formulation has no such limit.
+
+Order 0 needs `Mapping Type = Q`: with `FE` the geometry has the order of the
+vector element. `Preconditioner = TwoLevel` needs nodes at the vertices, hence
+`FEQ`; `ILU`, `AMG` and `BlockLowRank` work with `FEDGQGauss` too.
+
+Real problems with `Solution method = Direct` can take `Linear solver =
+MUMPS`, except with Neumann conditions everywhere. Until December 2026 it left
+out the Robin nodes, and the solution was wrong with no message but the
+relative residual of 1 in the log.
+
 ### FMM (`BEMProblem<3>` and `BEMFMA<3>/FMA Params`)
 
 ```text

@@ -1847,6 +1847,12 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
                   ExcMessage("The collocation operator is not symmetric; the "
                              "conjugate gradient path requires Boundary "
                              "integral formulation = galerkin."));
+      // Their matrices are assembled by the Galerkin formulation only.
+      AssertThrow(preconditioner_type != "Calderon" &&
+                    preconditioner_type != "CalderonDual",
+                  ExcMessage("Preconditioner = " + preconditioner_type +
+                             " requires Boundary integral formulation = "
+                             "galerkin; the collocation takes ILU or AMG."));
     }
   if (preconditioner_type == "TwoLevel" ||
       preconditioner_type == "BlockLowRank")
@@ -1911,6 +1917,13 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
     vector_fe_order = prm.get_integer("Finite element order");
   }
   prm.leave_subsection();
+
+  // The geometry is a function of the vector space, which has to hold the
+  // vertices of the cells.
+  AssertThrow(mapping_type != "FE" || vector_fe_order > 0,
+              ExcMessage("Finite element order = 0 needs Mapping Type = Q: "
+                         "with Mapping Type = FE the geometry has the order "
+                         "of the vector finite element."));
 
   if (boundary_integral_formulation == "galerkin")
     {
@@ -2065,6 +2078,18 @@ BEMProblem<dim>::compute_dirichlet_and_neumann_dofs_vectors()
     {
       can_determine_phi = true;
     }
+
+  // The nodes of FE_DGQ on the edges of the cells coincide with those of the
+  // neighbours. Where the flux is unknown their collocation rows are the same,
+  // and the matrix is singular.
+  AssertThrow(boundary_integral_formulation != "collocation" ||
+                scalar_fe_type != "FEDGQ" || scalar_fe_order == 0 ||
+                dirichlet_nodes.linfty_norm() == 0,
+              ExcMessage("The collocation with Dirichlet conditions and "
+                         "Finite Element type = FEDGQ has a singular matrix: "
+                         "neighbouring cells have nodes at the same points. "
+                         "Take FEDGQGauss, with the nodes inside the cells, "
+                         "or FEQ."));
 }
 
 template <int dim>
@@ -4737,7 +4762,8 @@ BEMProblem<dim>::assemble_explicit_system(
 
   system_matrix.reinit(full_sparsity_pattern);
   const Vector<double> localized_dirichlet_nodes(dirichlet_nodes);
-  const Vector<double> localized_neumann_nodes(neumann_nodes);
+  const Vector<double> localized_robin_nodes(robin_nodes);
+  const Vector<double> localized_robin_diagonal(robin_matrix_diagonal);
 
   std::vector<Vector<double>> localized_patch_normals;
   std::vector<Vector<double>> localized_patch_corrections;
@@ -4768,19 +4794,23 @@ BEMProblem<dim>::assemble_explicit_system(
 
       for (types::global_dof_index j = 0; j < dh.n_dofs(); ++j)
         {
-          double value = 0.0;
+          // The single layer with its correction, as apply_single_layer().
+          double single_layer = dirichlet_matrix(i, j);
+          for (unsigned int d = 0; d < localized_patch_normals.size(); ++d)
+            single_layer +=
+              localized_patch_corrections[d][i] * localized_patch_normals[d][j];
+
+          double value;
           if (localized_dirichlet_nodes[j] != 0.0)
-            {
-              value = -dirichlet_matrix(i, j);
-              for (unsigned int d = 0; d < localized_patch_normals.size(); ++d)
-                value -= localized_patch_corrections[d][i] *
-                         localized_patch_normals[d][j];
-            }
-          else if (localized_neumann_nodes[j] != 0.0)
+            value = -single_layer;
+          else
             {
               value = neumann_matrix(i, j);
               if (i == j)
                 value += alpha[i];
+              // The flux of a Robin node is -(a/b) phi.
+              if (localized_robin_nodes[j] != 0.0)
+                value += single_layer * localized_robin_diagonal[j];
             }
 
           if (value != 0.0)
@@ -5104,9 +5134,14 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
       TrilinosWrappers::MPI::Vector residual(system_rhs);
       explicit_system.vmult(residual, sol);
       residual -= system_rhs;
-      const double rhs_norm = system_rhs.l2_norm();
-      pcout << "MUMPS explicit relative residual: "
-            << residual.l2_norm() / std::max(rhs_norm, 1e-30) << std::endl;
+      const double relative_residual =
+        residual.l2_norm() / std::max(system_rhs.l2_norm(), 1e-30);
+      pcout << "MUMPS explicit relative residual: " << relative_residual
+            << std::endl;
+      AssertThrow(relative_residual < 1e-6,
+                  ExcMessage("MUMPS leaves a relative residual of " +
+                             std::to_string(relative_residual) +
+                             ": the matrix is singular or nearly so."));
 
 #else
       AssertThrow(false,
@@ -5202,14 +5237,19 @@ BEMProblem<dim>::solve_system(TrilinosWrappers::MPI::Vector       &phi,
       collocation_fmm.print_statistics(pcout.get_stream());
     }
 
-  TrilinosWrappers::MPI::Vector unpreconditioned_residual(this_cpu_set,
-                                                          mpi_communicator);
-  cc.vmult(unpreconditioned_residual, sol);
-  unpreconditioned_residual -= system_rhs;
-  pcout << "Unpreconditioned system relative residual: "
-        << unpreconditioned_residual.l2_norm() /
-             std::max(system_rhs.l2_norm(), 1e-30)
-        << std::endl;
+  // With Neumann conditions everywhere vmult() shifts its result by a
+  // constant that depends on the vector, and this is not a residual.
+  if (can_determine_phi)
+    {
+      TrilinosWrappers::MPI::Vector unpreconditioned_residual(this_cpu_set,
+                                                              mpi_communicator);
+      cc.vmult(unpreconditioned_residual, sol);
+      unpreconditioned_residual -= system_rhs;
+      pcout << "Unpreconditioned system relative residual: "
+            << unpreconditioned_residual.l2_norm() /
+                 std::max(system_rhs.l2_norm(), 1e-30)
+            << std::endl;
+    }
 
   // cc.apply_constraint(sol);
   // pcout<<"sol = [";
@@ -6021,6 +6061,10 @@ BEMProblem<dim>::assemble_preconditioner()
 
   // The other preconditioner types reach the GMRES of the collocation, and
   // of the Galerkin formulation without CG, with the ILU of the band.
+  if (preconditioner_type != "ILU" && preconditioner_type != "AMG")
+    pcout << "Preconditioner = " << preconditioner_type
+          << " is not available for this system: it is solved with ILU"
+          << std::endl;
   if (preconditioner_type == "AMG")
     {
       TrilinosWrappers::PreconditionAMG::AdditionalData data;
@@ -6178,6 +6222,10 @@ BEMProblem<dim>::assemble_fmm_preconditioner()
         }
     }
   fmm_band_system.compress(VectorOperation::insert);
+  if (preconditioner_type != "ILU" && preconditioner_type != "AMG")
+    pcout << "Preconditioner = " << preconditioner_type
+          << " is not available for this system: it is solved with ILU"
+          << std::endl;
   if (preconditioner_type == "AMG")
     {
       TrilinosWrappers::PreconditionAMG::AdditionalData data;
@@ -6271,6 +6319,12 @@ BEMProblem<dim>::assemble_fmm_preconditioner_complex()
                         mpi_communicator) > 0;
   if (near_field_preconditioner.is_initialized() && !changed)
     return;
+
+  if (preconditioner_type != "ILU")
+    pcout << "Preconditioner = " << preconditioner_type
+          << " is not available for this system: it is solved with the sparse "
+             "LU of the near band"
+          << std::endl;
 
   const ComplexSystemColumns column(dirichlet_nodes,
                                     robin_nodes,

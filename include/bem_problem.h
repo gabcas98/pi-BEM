@@ -592,22 +592,18 @@ public:
   std::vector<double>
   complex_system_data() const;
 
-  /// Return the configured ILU or AMG preconditioner. Set complex=true for
+  /// Return the AMG preconditioner if it is the configured one, else the ILU,
+  /// as assemble_preconditioner() builds them. Set complex=true for
   /// the complex-system preconditioner. The returned object is owned by this
   /// problem and must have been initialized before use.
   TrilinosWrappers::PreconditionBase &
   get_preconditioner(bool complex)
   {
-    if (preconditioner_type == "ILU")
-      {
-        return complex ? preconditioner_complex : preconditioner;
-      }
-    else if (preconditioner_type == "AMG")
+    if (preconditioner_type == "AMG")
       {
         return complex ? preconditioner_complex_amg : preconditioner_amg;
       }
-
-    AssertThrow(false, ExcMessage("Invalid preconditioner type"));
+    return complex ? preconditioner_complex : preconditioner;
   }
 
   /// This is the function that guides the execution of the BEM problem.

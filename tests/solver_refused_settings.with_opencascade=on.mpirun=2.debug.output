@@ -1,0 +1,5 @@
+
+DEAL::collocation, Calderon: refused
+DEAL::collocation, CalderonDual: refused
+DEAL::order 0, Mapping Type = FE: refused
+DEAL::collocation, FEDGQ, Dirichlet nodes: refused

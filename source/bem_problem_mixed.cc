@@ -309,6 +309,16 @@ BEMProblem<dim>::solve_galerkin_mixed(
                    nullptr),
                   ExcMessage("The mixed Galerkin problem needs continuous "
                              "elements, Finite Element type = FEQ."));
+      if (linear_solver == "MUMPS")
+        pcout << "Linear solver = MUMPS is not available for the mixed "
+                 "Galerkin problem: it is solved with GMRES"
+              << std::endl;
+      if (preconditioner_type == "Calderon" ||
+          preconditioner_type == "CalderonDual")
+        pcout << "Preconditioner = " << preconditioner_type
+              << " is that of the Dirichlet problem; the mixed one takes "
+                 "Mixed Galerkin preconditioner = "
+              << mixed_galerkin_preconditioner << std::endl;
       const auto                    start = std::chrono::steady_clock::now();
       const types::global_dof_index n_original = dh.n_dofs();
       const unsigned int            k          = fe->dofs_per_cell;
