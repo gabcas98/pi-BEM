@@ -28,7 +28,6 @@ REMOVED = {
     'Detailed error diagnostics': None,
     'Enforce Laplace linear patch': 'false',
     'Exact geometry interpolation degree': '0',
-    'Exact geometry interpolation tolerance': '1e-10',
     'Galerkin Duffy outer subdivisions': None,
     'Galerkin Neumann formulation': 'single_layer',
     'Galerkin adjoint block completion': None,

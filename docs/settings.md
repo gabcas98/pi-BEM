@@ -445,7 +445,7 @@ without them take 15 to 77% fewer steps, and their errors change by less than
 
 ## Parameter files of older versions
 
-On 2026-12-29 the program lost 59 parameters: those of the variants removed in
+On 2026-12-29 the program lost 58 parameters: those of the variants removed in
 October (the adjoint and hybrid Neumann formulation, the hypersingular trace
 correction, the octree of the first FMA), read and ignored until then, and
 a few settings of old studies. A file that names one of them stops with a

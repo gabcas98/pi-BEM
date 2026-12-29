@@ -502,7 +502,7 @@ The Doxygen documentation is generated from `docs/Doxyfile`.
 - **Several potentials with FMM in the Dirichlet problem.** The FMM is set
   up again for each component. Most of that time is the near field of the
   double layer of the new datum, which each datum needs anyway.
-- **Older parameter files.** 59 parameters, most of them of research
+- **Older parameter files.** 58 parameters, most of them of research
   variants already removed, are gone since December 2026, and a file that
   names one stops with a message. `scripts/remove_old_parameters.py` deletes
   them from a file

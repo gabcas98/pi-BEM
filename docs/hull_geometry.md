@@ -195,9 +195,9 @@ junctions, many of them along the keel.
 
 Interpolating the projection instead is far worse: deviations up to 72,
 where it folds cells. The integrals stay good (level 4 area -2.6e-6),
-since the bad cells are few. For a solve, the remedy is a mesh aligned with
-the faces and edges of the CAD. The other one, the per-point exact map, went
-with its parameters on 2026-12-29.
+since the bad cells are few. For a solve, the remedies are a mesh aligned
+with the faces and edges of the CAD, or the per-point exact map
+(`Exact geometry interpolation tolerance = 0`).
 
 ## Open
 

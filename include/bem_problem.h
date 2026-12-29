@@ -1034,8 +1034,10 @@ public:
   std::vector<double> near_field_signature;
   /// Degree of the polynomial interpolation of the exact geometry, a
   /// MappingQCache filled by ExactGeometry::interpolate_exact_geometry: the
-  /// lowest that meets the tolerance of reinit().
-  unsigned int geometry_degree_in_use = 0;
+  /// lowest that meets the tolerance; with zero tolerance every point is
+  /// projected.
+  unsigned int geometry_degree_in_use   = 0;
+  double       exact_geometry_tolerance = 1e-10;
   std::shared_ptr<ExactGeometry::ProjectedMapping<dim - 1, dim>> exact_mapping;
   std::shared_ptr<MappingQCache<dim - 1, dim>> exact_mapping_cache;
   /// The interpolation of the previous reinit(), kept alive until the next

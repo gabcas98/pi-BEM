@@ -719,6 +719,8 @@ BEMProblem<dim>::reinit()
           exact_mapping = std::dynamic_pointer_cast<
             ExactGeometry::ProjectedMapping<dim - 1, dim>>(
             make_exact_geometry_mapping());
+          if (exact_geometry_tolerance == 0)
+            mapping = exact_mapping;
         }
       else
         {
@@ -729,11 +731,10 @@ BEMProblem<dim>::reinit()
   // changes; it is filled again here, at the lowest degree that meets the
   // tolerance on the current mesh, in points relative to the cell diameter
   // and in surface elements.
-  if (exact_mapping != nullptr)
+  if (exact_mapping != nullptr && exact_geometry_tolerance > 0)
     {
-      const auto       start     = std::chrono::steady_clock::now();
-      constexpr double tolerance = 1e-10;
-      unsigned int     degree    = std::max(2u, mapping_degree);
+      const auto   start  = std::chrono::steady_clock::now();
+      unsigned int degree = std::max(2u, mapping_degree);
       // The degree from an estimate on every eighth cell, the processes
       // taking contiguous parts: the lowest that meets the tolerance, up to
       // 10. The deviation may stay nearly flat over the first degrees, then
@@ -770,7 +771,7 @@ BEMProblem<dim>::reinit()
             Utilities::MPI::max(estimate.second, mpi_communicator);
           const double deviation = deviation_of(estimate);
           estimates << ' ' << degree << ": " << deviation;
-          if (deviation <= tolerance)
+          if (deviation <= exact_geometry_tolerance)
             break;
           // From the second degree on.
           converging = converging || deviation < previous / 10;
@@ -801,7 +802,7 @@ BEMProblem<dim>::reinit()
         *interpolation, *exact_mapping, comp_dom.tria, mpi_communicator);
       // The deviation falls in pairs of degrees, little from an odd degree
       // to the next even one: the degree is raised by one or two.
-      while (!stalled && deviation_of(deviation) > tolerance)
+      while (!stalled && deviation_of(deviation) > exact_geometry_tolerance)
         {
           bool         raised = false;
           unsigned int step   = 1;
@@ -843,18 +844,20 @@ BEMProblem<dim>::reinit()
             << " s; largest deviation from the exact map, points "
             << deviation.first << " of the cell diameter, surface elements "
             << deviation.second << std::endl;
-      if (deviation_of(deviation) > tolerance)
+      if (deviation_of(deviation) > exact_geometry_tolerance)
         {
           if (stalled)
             pcout << "Warning: the deviation of the interpolation stops "
                      "decreasing at degree "
-                  << degree << ", above the tolerance " << tolerance
+                  << degree << ", above the tolerance "
+                  << exact_geometry_tolerance
                   << ": the geometry is not smooth or not precise enough "
                      "for it"
                   << std::endl;
           else
             pcout << "Warning: the interpolation misses the tolerance "
-                  << tolerance << " up to degree 10" << std::endl;
+                  << exact_geometry_tolerance << " up to degree 10"
+                  << std::endl;
         }
     }
 
@@ -1397,6 +1400,17 @@ BEMProblem<dim>::declare_parameters(ParameterHandler &prm)
   prm.declare_entry("Exact geometry map",
                     "projection",
                     Patterns::Selection("projection|parametric"));
+  // The exact map of every cell is interpolated once at the Gauss-Lobatto
+  // points of a degree n, and the geometry is then evaluated as a MappingQ
+  // of degree n, without projections: the cost of a polynomial mapping, at
+  // an accuracy that converges exponentially in n. n is the lowest degree
+  // from that of the mapping up to 10 at which the interpolant deviates from
+  // the exact map by less than the tolerance, in points relative to the cell
+  // diameter and in surface elements; with zero tolerance every point is
+  // projected, which is exact but slow on CAD surfaces.
+  prm.declare_entry("Exact geometry interpolation tolerance",
+                    "1e-10",
+                    Patterns::Double(0.0));
   prm.declare_entry("Continuos gradient across edges",
                     "true",
                     Patterns::Bool());
@@ -1626,6 +1640,8 @@ BEMProblem<dim>::parse_parameters(ParameterHandler &prm)
   mixed_galerkin_indicator_norm = prm.get("Mixed Galerkin indicator norm");
   mixed_galerkin_solver_reduction =
     prm.get_double("Mixed Galerkin solver reduction");
+  exact_geometry_tolerance =
+    prm.get_double("Exact geometry interpolation tolerance");
   AssertThrow(!exact_geometry || mapping_type == "Q",
               ExcMessage("Exact geometry needs Mapping Type = Q."));
   continuos_gradient = prm.get_bool("Continuos gradient across edges");
@@ -2231,7 +2247,7 @@ BEMProblem<dim>::setup_collocation_panels()
         degree = gradient_fe->degree;
       else if (!exact_geometry)
         degree = mapping_degree;
-      else
+      else if (exact_geometry_tolerance > 0)
         degree = geometry_degree_in_use;
       const auto kernel =
         kernel_type == "screened"  ? CollocationPanels::Kernel::screened :
